@@ -6,6 +6,7 @@ class DiscoverServerRequest:
     pass
 
 
+
 @dataclass
 class MessageRecord:
     message_id: str
@@ -17,12 +18,14 @@ class MessageRecord:
     deleted_at: int | None = None
 
 
+
 @dataclass
 class CreateMessageRequest:
     request_id: str
     chat_id: str
     origin_id: str
     msg: str
+
 
 
 @dataclass
@@ -38,6 +41,17 @@ class UpdateMessageRequest:
     origin_id: str
     msg: str
 
+
+
+@dataclass
+class DiscoverServerRequest:
+    lat: float
+    long: float
+
+
+@dataclass
+class RegisterNewUserRequest:
+    username: str
 
 @dataclass
 class DeleteMessageRequest:
