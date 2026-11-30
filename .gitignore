@@ -34,3 +34,11 @@ coverage.xml
 .env
 
 AGENTS.md
+# Local database files
+data/
+
+# Temporary files
+tmp/
+
+# Python cache
+__pycache__/
