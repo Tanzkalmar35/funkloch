@@ -1,6 +1,7 @@
 import time
 import tkinter as tk
 import unittest
+from unittest.mock import patch
 
 from client.main import Client
 from main import ChatUI
@@ -82,6 +83,24 @@ class ChatUITests(unittest.TestCase):
 
         self.bob.delete_message(bob_msg.message_id)
         self._pump_until(lambda: "hi alice (edited)" not in self._chat_text())
+
+    def test_edit_and_delete_own_message(self):
+        record = self.alice.create_message("general", "before edit")
+        self.ui._on_connected(self.alice.get_messages("general"))
+        self.assertIn("before edit", self._chat_text())
+
+        self.ui._menu_message_id = record.message_id
+        with patch("main.EditMessageDialog") as dialog:
+            dialog.return_value.result = "after edit"
+            self.ui._edit_selected_message()
+        dialog.assert_called_once_with(self.root, "before edit")
+        self._pump_until(lambda: "after edit" in self._chat_text())
+        self.assertNotIn("before edit", self._chat_text())
+
+        self.ui._menu_message_id = record.message_id
+        with patch("main.messagebox.askyesno", return_value=True):
+            self.ui._delete_selected_message()
+        self._pump_until(lambda: "after edit" not in self._chat_text())
 
 
 if __name__ == "__main__":

@@ -4,11 +4,27 @@ import getpass
 from queue import Empty, SimpleQueue
 from threading import Thread
 import tkinter as tk
+from tkinter import messagebox, simpledialog
 from tkinter.scrolledtext import ScrolledText
 
 from client.main import Client
 from protocol.request import MessageRecord
 from protocol.response import MessageEvent
+
+
+class EditMessageDialog(simpledialog.Dialog):
+    def __init__(self, parent, initialvalue: str):
+        self.initialvalue = initialvalue
+        super().__init__(parent, "Edit message")
+
+    def body(self, master):
+        self.text = ScrolledText(master, width=60, height=8, wrap="word")
+        self.text.pack(fill="both", expand=True)
+        self.text.insert("1.0", self.initialvalue)
+        return self.text
+
+    def apply(self):
+        self.result = self.text.get("1.0", "end-1c").strip()
 
 
 class ChatUI:
@@ -29,6 +45,7 @@ class ChatUI:
         self._connected = False
         self._closed = False
         self._ui_queue: SimpleQueue[tuple] = SimpleQueue()
+        self._poll_after_id: str | None = None
 
         root.title(f"Funkloch - {self.username} ({self.chat_id})")
         root.geometry("650x550")
@@ -69,6 +86,13 @@ class ChatUI:
         self.chat.tag_config("own", foreground="#53bdeb", justify="right")
         self.chat.tag_config("other", foreground="white", justify="left")
         self.chat.tag_config("system", foreground="#8696a0", justify="center")
+        self.chat.bind("<Button-2>", self._show_message_menu)
+        self.chat.bind("<Button-3>", self._show_message_menu)
+
+        self.message_menu = tk.Menu(root, tearoff=0)
+        self.message_menu.add_command(label="Edit message", command=self._edit_selected_message)
+        self.message_menu.add_command(label="Delete message", command=self._delete_selected_message)
+        self._menu_message_id: str | None = None
 
         # Input area
         frame = tk.Frame(root, bg="#202c33")
@@ -116,7 +140,7 @@ class ChatUI:
             return
         self.drain_ui_queue()
         try:
-            self.root.after(25, self._poll_ui_queue)
+            self._poll_after_id = self.root.after(25, self._poll_ui_queue)
         except tk.TclError:
             pass
 
@@ -172,6 +196,70 @@ class ChatUI:
             self._seen_ids.discard(record.message_id)
             self._rerender_chat()
 
+    def _message_id_at(self, x: int, y: int) -> str | None:
+        index = self.chat.index(f"@{x},{y}")
+        for tag in self.chat.tag_names(index):
+            if tag.startswith("msg_"):
+                return tag.removeprefix("msg_")
+        return None
+
+    def _selected_record(self) -> MessageRecord | None:
+        return next(
+            (
+                record
+                for record in self._messages
+                if record.message_id == self._menu_message_id
+                and record.origin_id == self.username
+            ),
+            None,
+        )
+
+    def _show_message_menu(self, event):
+        self._menu_message_id = self._message_id_at(event.x, event.y)
+        if self._selected_record() is None:
+            return "break"
+        try:
+            self.message_menu.tk_popup(event.x_root, event.y_root)
+        finally:
+            self.message_menu.grab_release()
+        return "break"
+
+    def _edit_selected_message(self):
+        record = self._selected_record()
+        if record is None:
+            return
+
+        new_msg = EditMessageDialog(self.root, record.msg).result
+        if not new_msg or new_msg == record.msg:
+            return
+
+        def worker():
+            try:
+                updated = self.client.update_message(record.message_id, new_msg)
+            except Exception as exc:
+                self._schedule_ui(self.add_system_message, f"Failed to edit message: {exc}")
+                return
+            self._schedule_ui(self.handle_message_event, MessageEvent("updated", updated))
+
+        Thread(target=worker, daemon=True).start()
+
+    def _delete_selected_message(self):
+        record = self._selected_record()
+        if record is None:
+            return
+        if not messagebox.askyesno("Delete message", "Delete this message?", parent=self.root):
+            return
+
+        def worker():
+            try:
+                deleted = self.client.delete_message(record.message_id)
+            except Exception as exc:
+                self._schedule_ui(self.add_system_message, f"Failed to delete message: {exc}")
+                return
+            self._schedule_ui(self.handle_message_event, MessageEvent("deleted", deleted))
+
+        Thread(target=worker, daemon=True).start()
+
     def _format_timestamp(self, timestamp_ms: int | None) -> str:
         if timestamp_ms is None:
             return datetime.now().strftime("%H:%M")
@@ -184,6 +272,7 @@ class ChatUI:
             record.msg,
             own=own,
             timestamp=self._format_timestamp(record.created_at),
+            message_id=record.message_id,
         )
 
     def _rerender_chat(self):
@@ -199,12 +288,14 @@ class ChatUI:
         message: str,
         own: bool = False,
         timestamp: str | None = None,
+        message_id: str | None = None,
     ):
         time_str = timestamp or datetime.now().strftime("%H:%M")
         tag = "own" if own else "other"
+        tags = (tag, f"msg_{message_id}") if message_id else tag
 
         self.chat.configure(state="normal")
-        self.chat.insert(tk.END, f"{user_name} ({time_str})\n{message}\n\n", tag)
+        self.chat.insert(tk.END, f"{user_name} ({time_str})\n{message}\n\n", tags)
         self.chat.configure(state="disabled")
         self.chat.see(tk.END)
 
@@ -239,6 +330,11 @@ class ChatUI:
 
     def close(self):
         self._closed = True
+        if self._poll_after_id is not None:
+            try:
+                self.root.after_cancel(self._poll_after_id)
+            except tk.TclError:
+                pass
         try:
             self.client.stop()
         finally:
