@@ -5,7 +5,7 @@ import struct
 from threading import Event, Lock, Thread
 
 from protocol import framing, request, response
-from server.message_store import InMemoryMessageStore
+from server.message_store import InMemoryMessageStore, SqliteMessageStore
 
 logger = logging.getLogger(__name__)
 SEND_TIMEOUT_S = 2.0
@@ -189,7 +189,7 @@ class FunklochServer:
 
 def main():
     logging.basicConfig(level=logging.INFO, format="[%(levelname)-.1s] %(name)s: %(message)s")
-    server = FunklochServer(InMemoryMessageStore())
+    server = FunklochServer(SqliteMessageStore())
     server.start()
     logger.info("Listening on UDP %s and TCP %s", server.udp_port, server.tcp_port)
     try:

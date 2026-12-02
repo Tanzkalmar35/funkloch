@@ -1,6 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
-from server.message_store import InMemoryMessageStore
+from server.message_store import InMemoryMessageStore, SqliteMessageStore
 
 
 class MessageStoreTests(unittest.TestCase):
@@ -45,6 +48,17 @@ class MessageStoreTests(unittest.TestCase):
         created.msg = "mutated"
 
         self.assertEqual(self.store.get_messages("chat")[0].msg, "hello")
+
+
+class SqliteMessageStoreTests(MessageStoreTests):
+    def setUp(self):
+        self._tmpdir = tempfile.mkdtemp()
+        self._patcher = patch("database.database.DATA_DIR", Path(self._tmpdir))
+        self._patcher.start()
+        self.store = SqliteMessageStore(server_id=1)
+
+    def tearDown(self):
+        self._patcher.stop()
 
 
 if __name__ == "__main__":

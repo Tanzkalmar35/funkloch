@@ -11,7 +11,7 @@ def get_connection(server_id):
 
     db_path = DATA_DIR / f"server_{server_id}.db"
 
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(db_path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
 

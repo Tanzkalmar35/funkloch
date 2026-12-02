@@ -7,14 +7,13 @@ CREATE TABLE IF NOT EXISTS chats (
 CREATE TABLE IF NOT EXISTS messages (
     message_id TEXT PRIMARY KEY NOT NULL,
     chat_id TEXT NOT NULL,
-    sender TEXT NOT NULL,
-    content TEXT NOT NULL,
-    timestamp TEXT NOT NULL,
-    sequence_number INTEGER,
+    origin_id TEXT NOT NULL,
+    msg TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    deleted_at INTEGER,
 
-    FOREIGN KEY (chat_id)
-        REFERENCES chats(chat_id)
+    FOREIGN KEY (chat_id) REFERENCES chats(chat_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_chat
-ON messages(chat_id);
+CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
