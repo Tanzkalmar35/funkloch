@@ -32,3 +32,13 @@ coverage.xml
 
 # Secrets / local config
 .env
+
+AGENTS.md
+# Local database files
+data/
+
+# Temporary files
+tmp/
+
+# Python cache
+__pycache__/
