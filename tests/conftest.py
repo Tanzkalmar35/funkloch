@@ -5,14 +5,14 @@ import pytest
 
 @pytest.fixture
 def server_factory(request):
-    from server.main import FunklochServer
+    from server.main import ServerSocketEndpoint
     from server.message_store import InMemoryMessageStore
 
     def start_server(host="127.0.0.1"):
-        server = FunklochServer(
+        server = ServerSocketEndpoint(
             InMemoryMessageStore(), host=host, udp_port=0, tcp_port=0
         )
-        request.addfinalizer(server.stop)
+        request.addfinalizer(server.close)
         server.start()
         return server
 

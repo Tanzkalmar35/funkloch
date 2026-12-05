@@ -9,7 +9,7 @@ def main():
     )
     endpoint = ServerSocketEndpoint("0.0.0.0", 5000)
     try:
-        endpoint.serve_forever()
+        endpoint.start()
     except KeyboardInterrupt:
         pass
     finally:

@@ -8,11 +8,11 @@ from protocol.request import (
 from protocol.response import MessageResponse, MessagesResponse, StatusResponse
 from typing import Any
 
-from server.message_store import SqliteMessageStore
+from server.message_store import MessageStore
 
 
 class MessageHandler:
-    def __init__(self, db: SqliteMessageStore):
+    def __init__(self, db: MessageStore):
         self._db = db
 
     def handle(self, msg: Any) -> Any:

@@ -120,3 +120,6 @@ class SqliteMessageStore:
                     "SELECT * FROM messages WHERE message_id = ?", (message_id,)
                 ).fetchone()
         return self._row_to_record(row)
+
+
+type MessageStore = SqliteMessageStore | InMemoryMessageStore

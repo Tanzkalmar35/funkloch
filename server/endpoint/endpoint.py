@@ -1,13 +1,15 @@
+import contextlib
 import logging
 import socket
+import struct
+import sys
 from threading import Lock, Thread
 
 from protocol import framing, request, response
 from protocol.framing import recv_frame, serialize
-from server.message_store import SqliteMessageStore
+from server.message_store import MessageStore
 
 from .handler import MessageHandler
-
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5000
@@ -24,11 +26,12 @@ _EVENT_KINDS = (
 class ServerSocketEndpoint:
     def __init__(
         self,
+        database: MessageStore,
         host: str = DEFAULT_HOST,
-        port: int = DEFAULT_PORT,
+        tcp_port: int = DEFAULT_PORT,
         udp_port: int = DEFAULT_UDP_PORT,
     ):
-        self.handler = MessageHandler(db=SqliteMessageStore())
+        self.handler = MessageHandler(db=database)
         self.logger = logging.getLogger(__name__)
         self._running = False
         self._clients: dict[socket.socket, tuple[str, int]] = {}
@@ -42,26 +45,31 @@ class ServerSocketEndpoint:
 
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._socket.bind((host, port))
+        self._socket.bind((host, tcp_port))
+        self._socket.settimeout(0.5)
         self._socket.listen()
+        self.tcp_port = self._socket.getsockname()[1]
         self.address = self._socket.getsockname()
 
-    def serve_forever(self):
+    def start(self):
         """
         Starts the actual event loop for the server
         """
         self._running = True
-        self._socket.settimeout(0.5)
 
         # Start udp discovery endpoint
-        Thread(target=self._serve_discovery, daemon=True).start()
 
+        Thread(target=self._serve_discovery, daemon=True).start()
+        Thread(target=self._serve_forever, daemon=True).start()
+
+
+    def _serve_forever(self):
         # Tcp event loop - accepting a connection and serving it
         self.logger.info("tcp: listening on %s:%s", *self.address)
         while self._running:
             try:
                 conn, addr = self._socket.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError as exc:
                 if self._running:
@@ -70,11 +78,12 @@ class ServerSocketEndpoint:
 
             self.logger.debug("connection from %s:%s", *addr)
             thread = Thread(
-                target=self._serve_connection, args=(conn, addr), daemon=True
+                target=self._serve_client_connection, args=(conn, addr), daemon=True
             )
             thread.start()
 
-    def _serve_connection(self, conn: socket.socket, addr):
+
+    def _serve_client_connection(self, conn: socket.socket, addr):
         """
         Handle one client connection
 
@@ -84,6 +93,8 @@ class ServerSocketEndpoint:
         with self._clients_lock:
             self._clients[conn] = addr
 
+        self._set_send_timeout(conn, 0.5)
+
         try:
             while self._running:
                 frame = recv_frame(conn)
@@ -91,7 +102,8 @@ class ServerSocketEndpoint:
                     break
 
                 reply = self.handler.handle(frame)
-                if reply is not None and not self._send(conn, serialize(reply)):
+                send_success = self._send(conn, serialize(reply))
+                if reply is None or not send_success:
                     self.logger.warning("dropping %s:%s: send failed", *addr)
                     break
 
@@ -102,6 +114,14 @@ class ServerSocketEndpoint:
             self.logger.debug("connection %s:%s closed: %s", *addr, exc)
         finally:
             self._drop_client(conn)
+
+    def _set_send_timeout(self, conn, timeout_s: float):
+        if sys.platform == "win32":
+            timeout_value = max(1, round(timeout_s * 1000))
+        else:
+            timeout_us = int(timeout_s * 1_000_000)
+            timeout_value = struct.pack("@ll", timeout_us // 1_000_000, timeout_us % 1_000_000)
+        conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, timeout_value)
 
     def _send(self, conn: socket.socket, data: bytes) -> bool:
         """
@@ -148,14 +168,10 @@ class ServerSocketEndpoint:
         with self._clients_lock:
             self._clients.pop(conn, None)
 
-        try:
+        with contextlib.suppress(OSError):
             conn.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-        try:
+        with contextlib.suppress(OSError):
             conn.close()
-        except OSError:
-            pass
 
     def _event_for(self, frame, reply) -> response.MessageEvent | None:
         """
@@ -188,7 +204,7 @@ class ServerSocketEndpoint:
         while self._running:
             try:
                 data, peer = self._udp.recvfrom(64 * 1024)
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 break
