@@ -1,65 +1,57 @@
-import tempfile
-import unittest
-from pathlib import Path
-from unittest.mock import patch
+import pytest
 
 from server.message_store import InMemoryMessageStore, SqliteMessageStore
 
 
-class MessageStoreTests(unittest.TestCase):
-    def setUp(self):
-        self.store = InMemoryMessageStore()
+@pytest.fixture(params=["memory", "sqlite"])
+def store(request, tmp_path, monkeypatch):
+    if request.param == "memory":
+        return InMemoryMessageStore()
 
-    def test_create_and_get_by_chat(self):
-        created = self.store.create_message("chat", "alice", "hello")
-        self.store.create_message("other", "bob", "elsewhere")
-
-        self.assertTrue(created.message_id)
-        self.assertEqual(created.created_at, created.updated_at)
-        self.assertIsNone(created.deleted_at)
-        self.assertEqual(self.store.get_messages("chat"), [created])
-        self.assertEqual(self.store.get_messages("missing"), [])
-
-    def test_update_requires_owner(self):
-        created = self.store.create_message("chat", "alice", "hello")
-
-        self.assertIsNone(self.store.update_message(created.message_id, "bob", "hacked"))
-
-        updated = self.store.update_message(created.message_id, "alice", "bye")
-        self.assertIsNotNone(updated)
-        self.assertEqual(updated.msg, "bye")
-        self.assertEqual(updated.origin_id, "alice")
-        self.assertGreaterEqual(updated.updated_at, created.updated_at)
-        self.assertEqual(self.store.get_messages("chat"), [updated])
-
-    def test_delete_is_soft_and_requires_owner(self):
-        created = self.store.create_message("chat", "alice", "hello")
-
-        self.assertIsNone(self.store.delete_message(created.message_id, "bob"))
-
-        deleted = self.store.delete_message(created.message_id, "alice")
-        self.assertIsNotNone(deleted)
-        self.assertIsNotNone(deleted.deleted_at)
-        self.assertEqual(self.store.get_messages("chat"), [])
-        self.assertIsNone(self.store.update_message(created.message_id, "alice", "after delete"))
-
-    def test_returned_records_are_copies(self):
-        created = self.store.create_message("chat", "alice", "hello")
-        created.msg = "mutated"
-
-        self.assertEqual(self.store.get_messages("chat")[0].msg, "hello")
+    monkeypatch.setattr("database.database.DATA_DIR", tmp_path)
+    return SqliteMessageStore(server_id=1)
 
 
-class SqliteMessageStoreTests(MessageStoreTests):
-    def setUp(self):
-        self._tmpdir = tempfile.mkdtemp()
-        self._patcher = patch("database.database.DATA_DIR", Path(self._tmpdir))
-        self._patcher.start()
-        self.store = SqliteMessageStore(server_id=1)
+def test_create_and_get_by_chat(store):
+    created = store.create_message("chat", "alice", "hello")
+    store.create_message("other", "bob", "elsewhere")
 
-    def tearDown(self):
-        self._patcher.stop()
+    assert created.message_id
+    assert created.created_at == created.updated_at
+    assert created.deleted_at is None
+    assert store.get_messages("chat") == [created]
+    assert store.get_messages("missing") == []
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_update_requires_owner(store):
+    created = store.create_message("chat", "alice", "hello")
+
+    assert store.update_message(created.message_id, "bob", "hacked") is None
+
+    updated = store.update_message(created.message_id, "alice", "bye")
+
+    assert updated is not None
+    assert updated.msg == "bye"
+    assert updated.origin_id == "alice"
+    assert updated.updated_at >= created.updated_at
+    assert store.get_messages("chat") == [updated]
+
+
+def test_delete_is_soft_and_requires_owner(store):
+    created = store.create_message("chat", "alice", "hello")
+
+    assert store.delete_message(created.message_id, "bob") is None
+
+    deleted = store.delete_message(created.message_id, "alice")
+
+    assert deleted is not None
+    assert deleted.deleted_at is not None
+    assert store.get_messages("chat") == []
+    assert store.update_message(created.message_id, "alice", "after delete") is None
+
+
+def test_returned_records_are_copies(store):
+    created = store.create_message("chat", "alice", "hello")
+    created.msg = "mutated"
+
+    assert store.get_messages("chat")[0].msg == "hello"

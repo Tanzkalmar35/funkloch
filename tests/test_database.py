@@ -37,23 +37,47 @@ def test_save_and_read_message(database_dir):
     database.init_db(1)
 
     with closing(database.get_connection(1)) as conn:
-        conn.execute("INSERT INTO chats VALUES (?, ?, ?)", ("chat1", "Test Chat", "1"))
+        conn.execute(
+            "INSERT INTO chats VALUES (?, ?, ?)",
+            ("chat1", "Test Chat", "1"),
+        )
 
         conn.execute(
-            "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
-            ("msg1", "chat1", "Alice", "Hello!", "2026-12-05", 1),
+            """
+            INSERT INTO messages (
+                message_id, chat_id, origin_id, msg,
+                created_at, updated_at, deleted_at, sequence_number
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                "msg1",
+                "chat1",
+                "Alice",
+                "Hello!",
+                1796428800000,
+                1796428800000,
+                None,
+                1,
+            ),
         )
 
         conn.commit()
 
     with closing(database.get_connection(1)) as conn:
         message = conn.execute(
-            "SELECT * FROM messages WHERE message_id = ?", ("msg1",)
+            "SELECT * FROM messages WHERE message_id = ?",
+            ("msg1",),
         ).fetchone()
 
     assert message is not None
-    assert message["content"] == "Hello!"
-    assert message["sender"] == "Alice"
+    assert message["message_id"] == "msg1"
+    assert message["chat_id"] == "chat1"
+    assert message["msg"] == "Hello!"
+    assert message["origin_id"] == "Alice"
+    assert message["created_at"] == 1796428800000
+    assert message["updated_at"] == 1796428800000
+    assert message["deleted_at"] is None
+    assert message["sequence_number"] == 1
 
 
 def test_message_requires_existing_chat(database_dir):
@@ -62,8 +86,22 @@ def test_message_requires_existing_chat(database_dir):
     with closing(database.get_connection(1)) as conn:
         with pytest.raises(sqlite3.IntegrityError, match="FOREIGN KEY"):
             conn.execute(
-                "INSERT INTO messages VALUES (?, ?, ?, ?, ?, ?)",
-                ("msg1", "missing_chat", "Alice", "Hello!", "2026-12-05", 1),
+                """
+                INSERT INTO messages (
+                    message_id, chat_id, origin_id, msg,
+                    created_at, updated_at, deleted_at, sequence_number
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    "msg1",
+                    "missing_chat",
+                    "Alice",
+                    "Hello!",
+                    1796428800000,
+                    1796428800000,
+                    None,
+                    1,
+                ),
             )
 
 
@@ -75,12 +113,16 @@ def test_servers_have_separate_databases(database_dir):
     assert (database_dir / "server_2.db").is_file()
 
     with closing(database.get_connection(1)) as conn:
-        conn.execute("INSERT INTO chats VALUES (?, ?, ?)", ("chat1", "Test Chat", "1"))
+        conn.execute(
+            "INSERT INTO chats VALUES (?, ?, ?)",
+            ("chat1", "Test Chat", "1"),
+        )
         conn.commit()
 
     with closing(database.get_connection(2)) as conn:
         chat = conn.execute(
-            "SELECT * FROM chats WHERE chat_id = ?", ("chat1",)
+            "SELECT * FROM chats WHERE chat_id = ?",
+            ("chat1",),
         ).fetchone()
 
     assert chat is None

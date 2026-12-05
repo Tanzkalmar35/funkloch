@@ -1,0 +1,8 @@
+[dependency-groups]
+default = [
+    "psutil>=7.2.2",
+]
+dev = [
+    { include-group = "default" },
+    "pytest",
+]
