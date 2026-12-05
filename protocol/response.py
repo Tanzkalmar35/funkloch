@@ -1,6 +1,11 @@
 from dataclasses import dataclass, field
-
 from protocol.request import MessageRecord
+
+
+@dataclass
+class StatusResponse:
+    ok: bool
+    msg: str
 
 
 @dataclass

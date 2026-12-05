@@ -2,11 +2,6 @@ from dataclasses import dataclass
 
 
 @dataclass
-class DiscoverServerRequest:
-    pass
-
-
-@dataclass
 class MessageRecord:
     message_id: str
     chat_id: str
@@ -37,6 +32,17 @@ class UpdateMessageRequest:
     message_id: str
     origin_id: str
     msg: str
+
+
+@dataclass
+class DiscoverServerRequest:
+    lat: float = 0.0
+    long: float = 0.0
+
+
+@dataclass
+class RegisterNewUserRequest:
+    username: str
 
 
 @dataclass

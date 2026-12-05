@@ -2,6 +2,7 @@ import pickle
 import socket
 from typing import Any
 
+
 HEADER = b"Funkloch:"
 MAX_FRAME_SIZE = 16 * 1024 * 1024
 

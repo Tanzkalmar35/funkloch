@@ -1,0 +1,231 @@
+import logging
+import socket
+from threading import Lock, Thread
+
+from protocol import framing, request, response
+from protocol.framing import recv_frame, serialize
+from server.message_store import SqliteMessageStore
+
+from .handler import MessageHandler
+
+
+DEFAULT_HOST = "0.0.0.0"
+DEFAULT_PORT = 5000
+DEFAULT_UDP_PORT = 5000
+
+# Requests whose successful reply is also broadcast as a message event.
+_EVENT_KINDS = (
+    (request.CreateMessageRequest, "created"),
+    (request.UpdateMessageRequest, "updated"),
+    (request.DeleteMessageRequest, "deleted"),
+)
+
+
+class ServerSocketEndpoint:
+    def __init__(
+        self,
+        host: str = DEFAULT_HOST,
+        port: int = DEFAULT_PORT,
+        udp_port: int = DEFAULT_UDP_PORT,
+    ):
+        self.handler = MessageHandler(db=SqliteMessageStore())
+        self.logger = logging.getLogger(__name__)
+        self._running = False
+        self._clients: dict[socket.socket, tuple[str, int]] = {}
+        self._clients_lock = Lock()
+
+        self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._udp.bind((host, udp_port))
+        self._udp.settimeout(0.5)          # so close() can stop the loop
+        self.udp_port = self._udp.getsockname()[1]
+
+        self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._socket.bind((host, port))
+        self._socket.listen()
+        self.address = self._socket.getsockname()
+
+    def serve_forever(self):
+        """
+        Starts the actual event loop for the server
+        """
+        self._running = True
+        self._socket.settimeout(0.5)
+
+        # Start udp discovery endpoint
+        Thread(target=self._serve_discovery, daemon=True).start()
+
+        # Tcp event loop - accepting a connection and serving it
+        self.logger.info("tcp: listening on %s:%s", *self.address)
+        while self._running:
+            try:
+                conn, addr = self._socket.accept()
+            except socket.timeout:
+                continue
+            except OSError as exc:
+                if self._running:
+                    self.logger.error("accept failed: %s", exc)
+                break
+
+            self.logger.debug("connection from %s:%s", *addr)
+            thread = Thread(
+                target=self._serve_connection, args=(conn, addr), daemon=True
+            )
+            thread.start()
+
+    def _serve_connection(self, conn: socket.socket, addr):
+        """
+        Handle one client connection
+
+        :param conn: the connection to handle
+        :param addr: the client connection to use
+        """
+        with self._clients_lock:
+            self._clients[conn] = addr
+
+        try:
+            while self._running:
+                frame = recv_frame(conn)
+                if frame is None:
+                    break
+
+                reply = self.handler.handle(frame)
+                if reply is not None and not self._send(conn, serialize(reply)):
+                    self.logger.warning("dropping %s:%s: send failed", *addr)
+                    break
+
+                event = self._event_for(frame, reply)
+                if event is not None:
+                    self._broadcast(event)
+        except (OSError, EOFError, ValueError) as exc:
+            self.logger.debug("connection %s:%s closed: %s", *addr, exc)
+        finally:
+            self._drop_client(conn)
+
+    def _send(self, conn: socket.socket, data: bytes) -> bool:
+        """
+        Send a full frame; False if the connection is gone.
+
+        :param conn: The connection to send the data to.
+        :type conn: socket.socket
+        :param data: The data to send.
+        :type data: bytes
+        :return: A flag indicating if the send was successful.
+        :rtype: bool
+        """
+        try:
+            conn.sendall(data)
+        except OSError:
+            return False
+
+        return True
+
+    def _broadcast(self, event: response.MessageEvent):
+        """
+        Broadcast an event to all connected sockets
+
+        :param event: The event to broadcast
+        :type event: response.MessageEvent
+        """
+        data = serialize(event)
+
+        with self._clients_lock:
+            clients = list(self._clients.items())
+
+        for conn, addr in clients:
+            if not self._send(conn, data):
+                self.logger.warning("dropping client %s:%s: send failed", *addr)
+                self._drop_client(conn)
+
+    def _drop_client(self, conn: socket.socket):
+        """
+        Disconnects a client
+
+        :param conn: the client connection to disconnect
+        :type conn: socket.socket
+        """
+        with self._clients_lock:
+            self._clients.pop(conn, None)
+
+        try:
+            conn.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        try:
+            conn.close()
+        except OSError:
+            pass
+
+    def _event_for(self, frame, reply) -> response.MessageEvent | None:
+        """
+        Parse the given frame into a MessageEvent.
+
+        :param frame: The frame to parse.
+        :type frame: 
+        :param reply: The reply format.
+        :type reply: 
+        :return: The parsed frame if successful, otherwise None.
+        :rtype: response.MessageEvent | None
+        """
+        if not isinstance(reply, response.MessageResponse) or not reply.ok:
+            return None
+        if reply.message is None:
+            return None
+
+        for request_type, kind in _EVENT_KINDS:
+            if isinstance(frame, request_type):
+                return response.MessageEvent(kind, reply.message)
+
+        return None
+
+    def _serve_discovery(self):
+        """
+        Serves the udp server discovery endpoint.
+        """
+        self.logger.info("udp: listening on port: %s", self.udp_port)
+
+        while self._running:
+            try:
+                data, peer = self._udp.recvfrom(64 * 1024)
+            except socket.timeout:
+                continue
+            except OSError:
+                break
+            try:
+                msg = framing.deserialize(data)
+            except ValueError:
+                self.logger.debug("malformed datagram from %s", peer)  # keep serving
+                continue
+            if isinstance(msg, request.DiscoverServerRequest):
+                reply = response.DiscoverServerResponse(True, self._advertised_host(peer), self.address[1])
+                try:
+                    self._udp.sendto(serialize(reply), peer)
+                except OSError as exc:
+                    self.logger.warning("discovery reply to %s failed: %s", peer, exc)
+
+    def _advertised_host(self, peer):
+        """
+        Returns this server's host information.
+        """
+        bound = self._udp.getsockname()[0]
+        if bound not in ("0.0.0.0", "::", ""):
+            return bound
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+            probe.connect(peer) # route lookup only, sends nothing
+            return probe.getsockname()[0]
+
+    def close(self):
+        """
+        Clean close of all running endpoint resources.
+        """
+        self._running = False
+
+        with self._clients_lock:
+            clients = list(self._clients)
+
+        for conn in clients:
+            self._drop_client(conn)
+
+        self._socket.close()
+        self._udp.close()
