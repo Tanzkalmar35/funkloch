@@ -50,3 +50,13 @@ class DeleteMessageRequest:
     request_id: str
     message_id: str
     origin_id: str
+
+
+type Request = (
+    CreateMessageRequest
+    | GetMessagesRequest
+    | UpdateMessageRequest
+    | DiscoverServerRequest
+    | RegisterNewUserRequest
+    | DeleteMessageRequest
+)

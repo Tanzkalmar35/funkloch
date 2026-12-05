@@ -35,3 +35,6 @@ class MessagesResponse:
 class MessageEvent:
     kind: str
     message: MessageRecord
+
+
+type Response = StatusResponse | DiscoverServerResponse | MessageResponse | MessagesResponse | MessageEvent

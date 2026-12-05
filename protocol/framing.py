@@ -1,18 +1,23 @@
 import pickle
 import socket
-from typing import Any
+
+from protocol.request import MessageRecord, Request
+from protocol.response import Response
 
 
 HEADER = b"Funkloch:"
 MAX_FRAME_SIZE = 16 * 1024 * 1024
 
 
-def serialize(message: Any) -> bytes:
+type Frame = Request | Response | MessageRecord
+
+
+def serialize(message: Frame) -> bytes:
     payload = pickle.dumps(message)
     return HEADER + str(len(payload)).encode("ascii") + b":" + payload
 
 
-def deserialize(data: bytes) -> Any:
+def deserialize(data: bytes) -> Frame:
     if not data.startswith(HEADER):
         raise ValueError("Invalid frame header")
 
@@ -42,7 +47,7 @@ def _recv_exact(sock: socket.socket, size: int) -> bytes:
     return bytes(data)
 
 
-def recv_frame(sock: socket.socket) -> Any:
+def recv_frame(sock: socket.socket) -> Frame:
     if _recv_exact(sock, len(HEADER)) != HEADER:
         raise ValueError("Invalid frame header")
 
