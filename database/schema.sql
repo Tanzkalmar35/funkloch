@@ -12,8 +12,10 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
+    sequence_number INTEGER,
 
     FOREIGN KEY (chat_id) REFERENCES chats(chat_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id);
+CREATE INDEX IF NOT EXISTS idx_messages_chat
+ON messages(chat_id);
