@@ -7,7 +7,7 @@ def main():
     logging.basicConfig(
         format="[%(levelname)-.1s] %(name)s: %(message)s", level=logging.DEBUG
     )
-    endpoint = ServerSocketEndpoint("127.0.0.1", 5000)
+    endpoint = ServerSocketEndpoint("0.0.0.0", 5000)
     try:
         endpoint.serve_forever()
     except KeyboardInterrupt:
@@ -18,4 +18,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
