@@ -1,7 +1,7 @@
 import time
 
 import pytest
-
+from database.message_store import SqliteMessageStore
 
 @pytest.fixture
 def server_factory(request):
@@ -29,7 +29,7 @@ def client_factory(request, server):
     from client.main import Client
 
     def connect_client(username):
-        client = Client(username)
+        client = Client(SqliteMessageStore(username, False), username)
         request.addfinalizer(client.stop)
         client._start_tcp_connection("127.0.0.1", server.tcp_port)
         return client

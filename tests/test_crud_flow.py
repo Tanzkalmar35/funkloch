@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from protocol import framing, request
+from protocol import framing, request, response
 
 
 @pytest.fixture(autouse=True)
@@ -106,7 +106,7 @@ def test_discovery_advertises_reachable_address(server_factory, host):
         )
         data, _ = udp.recvfrom(1024)
 
-    discovery = framing.deserialize(data)
+    discovery: response.DiscoverServerResponse = framing.deserialize(data)  # type: ignore
     assert discovery.ok
     assert discovery.remote_addr == "127.0.0.1"
     assert discovery.port == server.tcp_port

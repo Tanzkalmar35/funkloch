@@ -9,7 +9,7 @@ def store(request, tmp_path, monkeypatch):
         return InMemoryMessageStore()
 
     monkeypatch.setattr("database.database_connection.DATA_DIR", tmp_path)
-    return SqliteMessageStore(server_id=1)
+    return SqliteMessageStore(id=1)
 
 
 def test_create_and_get_by_chat(store):

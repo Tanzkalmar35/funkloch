@@ -1,13 +1,14 @@
 import argparse
-from datetime import datetime
 import getpass
+import tkinter as tk
+from datetime import datetime
 from queue import Empty, SimpleQueue
 from threading import Thread
-import tkinter as tk
 from tkinter import messagebox, simpledialog
 from tkinter.scrolledtext import ScrolledText
 
 from client.main import Client
+from database.message_store import SqliteMessageStore
 from protocol.request import MessageRecord
 from protocol.response import MessageEvent
 
@@ -39,7 +40,7 @@ class ChatUI:
         self.root = root
         self.chat_id = chat_id
         self.username = username or getpass.getuser()
-        self.client = client or Client(self.username)
+        self.client = client or Client(SqliteMessageStore(self.username, is_server=False), self.username)
         self._messages: list[MessageRecord] = []
         self._seen_ids: set[str] = set()
         self._connected = False

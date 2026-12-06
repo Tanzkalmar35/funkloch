@@ -1,5 +1,6 @@
 import logging
 
+from database.message_store import SqliteMessageStore
 from server.endpoint.endpoint import ServerSocketEndpoint
 
 
@@ -7,7 +8,7 @@ def main():
     logging.basicConfig(
         format="[%(levelname)-.1s] %(name)s: %(message)s", level=logging.DEBUG
     )
-    endpoint = ServerSocketEndpoint("0.0.0.0", 5000)
+    endpoint = ServerSocketEndpoint(SqliteMessageStore(), "0.0.0.0", 5000)
     try:
         endpoint.start()
     except KeyboardInterrupt:
