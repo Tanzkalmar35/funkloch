@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import socket
@@ -7,6 +8,7 @@ from queue import Empty, Queue
 from threading import Lock, Thread
 from typing import Any
 
+from database.message_store import MessageStore, SqliteMessageStore
 from protocol import framing, request, response
 
 REQUEST_TIMEOUT = 5.0
@@ -17,7 +19,7 @@ def _set_logging_format():
 
 
 class Client:
-    def __init__(self, username: str):
+    def __init__(self, store: MessageStore, username: str):
         my_host = socket.gethostname()
         my_ip = socket.gethostbyname(my_host)
 
@@ -30,6 +32,7 @@ class Client:
 
         self.on_message_event_callback: Callable[[response.MessageEvent], None] | None = None
 
+        self._store = store
         self._pending: dict[str, Queue] = {}
         self._pending_lock = Lock()
         self._send_lock = Lock()
@@ -52,13 +55,16 @@ class Client:
                     data, (server_ip, server_port) = broadcast_socket.recvfrom(BUFFER_SIZE)
 
                     try:
-                        discovery_response: response.DiscoverServerResponse = framing.deserialize(data)
-                        self.logger.debug(
-                            f"Broadcast response from {server_ip}:{server_port}: "
-                            f"{discovery_response.remote_addr}:{discovery_response.port}: "
-                            f"{'OK' if discovery_response.ok else 'NOK'}"
-                        )
-                        return discovery_response
+                        discovery_response = framing.deserialize(data)
+                        if isinstance(discovery_response, response.DiscoverServerResponse):
+                            self.logger.debug(
+                                f"Broadcast response from {server_ip}:{server_port}: "
+                                f"{discovery_response.remote_addr}:{discovery_response.port}: "
+                                f"{'OK' if discovery_response.ok else 'NOK'}"
+                            )
+                            return discovery_response
+                        else:
+                            raise ValueError()
                     except ValueError:
                         self.logger.debug(f"Unrecognized response during discovery from {server_ip}:{server_port}")
 
@@ -119,32 +125,52 @@ class Client:
             with self._pending_lock:
                 self._pending.pop(request_id, None)
 
-    def _request_message(self, frame: Any, action: str) -> request.MessageRecord:
+    def _request_message(self, frame: Any) -> request.MessageRecord:
         reply = self._request(frame)
         if not reply.ok or reply.message is None:
-            raise RuntimeError(reply.error or f"{action} failed")
+            raise RuntimeError(reply.error or f"{type(frame).__name__} failed")
         return reply.message
 
     def create_message(self, chat_id: str, message: str) -> request.MessageRecord:
-        return self._request_message(
-            request.CreateMessageRequest("", chat_id, self.username, message), "create_message"
-        )
+        try:
+            reply = self._request_message(
+                request.CreateMessageRequest("", chat_id, self.username, message)
+            )
+            # TODO: should receive some event_id via reply?
+            self._store.create_message(chat_id, self.username, message, known_message_id=reply.message_id)
+            return reply
+        except RuntimeError as e:
+            # TODO: remove Runtime Error? try recreate? Is this handled by the UI?
+            raise e
 
     def get_messages(self, chat_id: str) -> list[request.MessageRecord]:
+        # TODO: get messages from own DB, append latest event_id, request inconsistencies from server with event_id
         reply = self._request(request.GetMessagesRequest("", chat_id))
         if not reply.ok:
             raise RuntimeError(reply.error or "get_messages failed")
         return reply.messages
 
     def update_message(self, message_id: str, message: str) -> request.MessageRecord:
-        return self._request_message(
-            request.UpdateMessageRequest("", message_id, self.username, message), "update_message"
-        )
+        try:
+            reply = self._request_message(
+                request.UpdateMessageRequest("", message_id, self.username, message)
+            )
+            self._store.update_message(message_id, self.username, message)  # TODO: event_id via reply
+            return reply
+        except RuntimeError as e:
+            # TODO: remove Runtime Error? try re-update? Is this handled by the UI?
+            raise e
 
     def delete_message(self, message_id: str) -> request.MessageRecord:
-        return self._request_message(
-            request.DeleteMessageRequest("", message_id, self.username), "delete_message"
-        )
+        try:
+            reply = self._request_message(
+                request.DeleteMessageRequest("", message_id, self.username)
+            )
+            self._store.delete_message(message_id, self.username)  # TODO: event_id via reply
+            return reply
+        except RuntimeError as e:
+            # TODO: remove Runtime Error? try re-delete? Is this handled by the UI?
+            raise e
 
     def add_message_event_callback(self, on_event: Callable[[response.MessageEvent], None]):
         """Add a function to be called after a message is created, updated or deleted."""
@@ -178,16 +204,14 @@ class Client:
 
     def stop(self):
         if self.client_tcp_socket:
-            try:
+            with contextlib.suppress(OSError):
                 self.client_tcp_socket.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
             self.client_tcp_socket.close()
 
 
 if __name__ == "__main__":
     _set_logging_format()
-    client = Client("Tester")
+    client = Client(SqliteMessageStore(id=1, is_server=False), "Tester")
     client.add_message_event_callback(print)
     client.start()
 

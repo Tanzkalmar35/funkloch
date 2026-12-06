@@ -12,9 +12,11 @@ class InMemoryMessageStore:
         self._messages: dict[str, MessageRecord] = {}
         self._lock = Lock()
 
-    def create_message(self, chat_id: str, origin_id: str, msg: str) -> MessageRecord:
+    def create_message(self, id: str, origin_id: str, msg: str, known_message_id: str | None = None) -> MessageRecord:
+        """See `SqliteMessageStore` :func:`~database.message_store.SqliteMessageStore.__init__`"""
+
         now = time.time_ns() // 1_000_000
-        record = MessageRecord(uuid.uuid4().hex, chat_id, origin_id, msg, now, now)
+        record = MessageRecord(known_message_id or uuid.uuid4().hex, id, origin_id, msg, now, now)
         with self._lock:
             self._messages[record.message_id] = record
         return replace(record)
@@ -50,9 +52,19 @@ class InMemoryMessageStore:
 
 
 class SqliteMessageStore:
-    def __init__(self, server_id: int = 1):
-        init_db(server_id)
-        self._conn = get_connection(server_id)
+    def __init__(self, id: int | str = 1, is_server: bool = True):
+        """Load or create new database if none exists.
+
+        :param id: Server id (int) or unique client username (str).
+        :type id: int | str, optional
+        :param is_server: Init DB for server or client.
+        :type is_server: bool, optional
+        """
+
+        assert isinstance(id, int) and is_server or isinstance(id, str) and not is_server
+
+        init_db(id, is_server)
+        self._conn = get_connection(id, is_server)
         self._conn.isolation_level = None  # autocommit
         self._lock = Lock()
 
@@ -62,9 +74,16 @@ class SqliteMessageStore:
             row["msg"], row["created_at"], row["updated_at"], row["deleted_at"],
         )
 
-    def create_message(self, chat_id: str, origin_id: str, msg: str) -> MessageRecord:
+    def create_message(self, chat_id: str, origin_id: str, msg: str, known_message_id: str | None = None) -> MessageRecord:
+        # TODO: How do we handle UUIDs across servers?
+        """
+        :param known_message_id:
+            - On server side: `known_message_id` = None to create a new UUID. \n
+            - On client side: `known_message_id` = server supplied ID, obtain via `request.MessageRecord` reply.
+        """
+
         now = time.time_ns() // 1_000_000
-        message_id = uuid.uuid4().hex
+        message_id = known_message_id or uuid.uuid4().hex
         with self._lock:
             # shortcut: name=chat_id, upgrade when chats get real metadata
             self._conn.execute(
