@@ -6,7 +6,7 @@ import pytest
 @pytest.fixture
 def server_factory(request):
     from server.main import ServerSocketEndpoint
-    from server.message_store import InMemoryMessageStore
+    from database.message_store import InMemoryMessageStore
 
     def start_server(host="127.0.0.1"):
         server = ServerSocketEndpoint(

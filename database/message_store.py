@@ -3,7 +3,7 @@ import uuid
 from dataclasses import replace
 from threading import Lock
 
-from database.database import get_connection, init_db
+from database.database_connection import get_connection, init_db
 from protocol.request import MessageRecord
 
 
