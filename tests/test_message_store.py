@@ -1,6 +1,6 @@
 import pytest
 
-from server.message_store import InMemoryMessageStore, SqliteMessageStore
+from database.message_store import InMemoryMessageStore, SqliteMessageStore
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -8,7 +8,7 @@ def store(request, tmp_path, monkeypatch):
     if request.param == "memory":
         return InMemoryMessageStore()
 
-    monkeypatch.setattr("database.database.DATA_DIR", tmp_path)
+    monkeypatch.setattr("database.database_connection.DATA_DIR", tmp_path)
     return SqliteMessageStore(server_id=1)
 
 

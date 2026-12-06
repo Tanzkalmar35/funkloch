@@ -7,7 +7,7 @@ from threading import Lock, Thread
 
 from protocol import framing, request, response
 from protocol.framing import recv_frame, serialize
-from server.message_store import MessageStore
+from database.message_store import MessageStore
 
 from .handler import MessageHandler
 

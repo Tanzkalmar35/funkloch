@@ -8,7 +8,7 @@ from protocol.request import (
 from protocol.response import MessageResponse, MessagesResponse, StatusResponse
 from typing import Any
 
-from server.message_store import MessageStore
+from database.message_store import MessageStore
 
 
 class MessageHandler:
