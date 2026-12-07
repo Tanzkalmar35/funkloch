@@ -19,8 +19,8 @@ class MessageHandler:
         match msg:
             case CreateMessageRequest(request_id=request_id, chat_id=chat_id, origin_id=origin_id, msg=msg):
                 return self.handle_create_message(request_id, chat_id, origin_id, msg)
-            case GetMessagesRequest(request_id=request_id, chat_id=chat_id):
-                return self.handle_get_message(request_id, chat_id)
+            case GetMessagesRequest(request_id=request_id, chat_id=chat_id, last_known_event_sequence_num=event_seq_number):
+                return self.handle_get_message(request_id, chat_id, event_seq_number)
             case UpdateMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id, msg=msg):
                 return self.handle_update_message(request_id, message_id, origin_id, msg)
             case DeleteMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id):
@@ -37,9 +37,10 @@ class MessageHandler:
         print(f"Is create msg request: req_id={req_id}, chat_id={chat_id}, origin_id={origin_id}, msg={msg}")
         return MessageResponse(req_id, True, self._db.create_message(chat_id, origin_id, msg))
 
-    def handle_get_message(self, req_id: str, chat_id: str) -> Any:
+    def handle_get_message(self, req_id: str, chat_id: str, event_seq_number: int | None) -> Any:  # TODO: is this save (multiple threads, clients...)? lock?
         print(f"Is get msg request: req_id={req_id}, chat_id={chat_id}")
-        return MessagesResponse(req_id, True, self._db.get_messages(chat_id))
+        event_seq = self._db.fetch_last_event_sequence_number()
+        return MessagesResponse(req_id, True, event_seq, messages=self._db.get_messages(chat_id, after_event_sequence_num=event_seq_number))
 
     def handle_update_message(self, req_id: str, msg_id: str, origin_id: str, msg: str):
         print(f"Is update msg request: req_id={req_id}, msg_id={msg_id}, origin_id={origin_id}, msg={msg}")

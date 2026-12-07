@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS messages (
     created_at INTEGER NOT NULL,
     updated_at INTEGER NOT NULL,
     deleted_at INTEGER,
-    sequence_number INTEGER,
+    event_sequence_num INTEGER NOT NULL,
 
     FOREIGN KEY (chat_id) REFERENCES chats(chat_id)
 );

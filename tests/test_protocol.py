@@ -17,7 +17,9 @@ from protocol.response import (
 )
 
 
-RECORD = MessageRecord("msg1", "chat1", "alice", "Hello! Grüße 👋", 1, 1)
+RECORD = MessageRecord(
+    "msg1", "chat1", "alice", "Hello! Grüße 👋", 1, 1, event_sequence_num=42
+)
 
 
 @pytest.mark.parametrize(
@@ -27,13 +29,13 @@ RECORD = MessageRecord("msg1", "chat1", "alice", "Hello! Grüße 👋", 1, 1)
         DiscoverServerResponse(True, "127.0.0.1", 5001),
         RECORD,
         CreateMessageRequest("r1", "chat1", "alice", "Hello! Grüße 👋"),
-        GetMessagesRequest("r2", "chat1"),
+        GetMessagesRequest("r2", "chat1", 0),
         UpdateMessageRequest("r3", "msg1", "alice", "Edited"),
         DeleteMessageRequest("r4", "msg1", "alice"),
         MessageResponse("r1", True, RECORD),
         MessageResponse("r3", False, error="Message not found"),
-        MessagesResponse("r2", True, [RECORD]),
-        MessagesResponse("r5", True),
+        MessagesResponse("r2", True, 0, [RECORD]),
+        MessagesResponse("r5", True, 0),
         MessageEvent("created", RECORD),
         MessageEvent("updated", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 2)),
         MessageEvent("deleted", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 3, 3)),

@@ -38,7 +38,7 @@ def test_recv_frame_handles_concatenation(socket_pair):
     sender, receiver = socket_pair
     frames = [
         request.CreateMessageRequest("r1", "chat", "user", "one"),
-        request.GetMessagesRequest("r2", "chat"),
+        request.GetMessagesRequest("r2", "chat", 0),
     ]
 
     sender.sendall(b"".join(framing.serialize(frame) for frame in frames))
