@@ -10,6 +10,7 @@ class MessageRecord:
     created_at: int
     updated_at: int
     deleted_at: int | None = None
+    event_sequence_num: int = 0  # TODO: 0?
 
 
 @dataclass
@@ -24,6 +25,7 @@ class CreateMessageRequest:
 class GetMessagesRequest:
     request_id: str
     chat_id: str
+    last_known_event_sequence_num: int  # TODO: Not used by server/store
 
 
 @dataclass

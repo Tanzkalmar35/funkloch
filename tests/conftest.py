@@ -1,7 +1,14 @@
 import time
 
 import pytest
+from database import database_connection
 from database.message_store import SqliteMessageStore
+
+
+@pytest.fixture(autouse=True)
+def isolated_database_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(database_connection, "DATA_DIR", tmp_path / "data")
+
 
 @pytest.fixture
 def server_factory(request):

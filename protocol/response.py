@@ -27,6 +27,7 @@ class MessageResponse:
 class MessagesResponse:
     request_id: str
     ok: bool
+    last_known_event_sequence_num: int  # TODO: Not used by server/store
     messages: list[MessageRecord] = field(default_factory=list)
     error: str | None = None
 

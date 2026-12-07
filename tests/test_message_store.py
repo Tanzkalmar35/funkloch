@@ -1,6 +1,7 @@
 import pytest
 
 from database.message_store import InMemoryMessageStore, SqliteMessageStore
+from protocol.request import MessageRecord
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -55,3 +56,33 @@ def test_returned_records_are_copies(store):
     created.msg = "mutated"
 
     assert store.get_messages("chat")[0].msg == "hello"
+
+
+def test_event_sequence_numbers_increase_for_mutations(store):
+    created = store.create_message("chat", "alice", "hello")
+    assert created.deleted_at is None
+    assert created.event_sequence_num > 0
+    assert store.get_messages("chat")[0].event_sequence_num == created.event_sequence_num
+
+    updated = store.update_message(created.message_id, "alice", "edited")
+    assert updated is not None
+    assert updated.event_sequence_num > created.event_sequence_num
+    assert store.get_messages("chat")[0].event_sequence_num == updated.event_sequence_num
+
+    deleted = store.delete_message(created.message_id, "alice")
+    assert deleted is not None
+    assert deleted.event_sequence_num > updated.event_sequence_num
+
+
+def test_replaced_records_preserve_highest_sequence(store):
+    newer = MessageRecord("message", "chat", "alice", "newer", 1, 1, None, 10)
+    stale = MessageRecord("message", "chat", "alice", "stale", 1, 1, None, 9)
+    latest = MessageRecord("message", "chat", "alice", "latest", 1, 2, None, 11)
+
+    store.create_or_replace_message_record(newer)
+    store.create_or_replace_message_record(stale)
+    store.create_or_replace_message_record(latest)
+
+    assert store.get_messages("chat") == [latest]
+    following = store.create_message("chat", "bob", "next")
+    assert following.event_sequence_num > latest.event_sequence_num

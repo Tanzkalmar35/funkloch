@@ -5,7 +5,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR.parent / "data"
 
 
-def get_connection(id: int | str, is_server: bool):
+def get_connection(id: int | str, is_server: bool) -> sqlite3.Connection:
     """
     :param id: `server_id: int` or `client_id: str` (username)
     """

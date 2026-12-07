@@ -46,7 +46,7 @@ def test_save_and_read_message(database_dir):
             """
             INSERT INTO messages (
                 message_id, chat_id, origin_id, msg,
-                created_at, updated_at, deleted_at, sequence_number
+                created_at, updated_at, deleted_at, event_sequence_num
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
@@ -77,7 +77,7 @@ def test_save_and_read_message(database_dir):
     assert message["created_at"] == 1796428800000
     assert message["updated_at"] == 1796428800000
     assert message["deleted_at"] is None
-    assert message["sequence_number"] == 1
+    assert message["event_sequence_num"] == 1
 
 
 def test_message_requires_existing_chat(database_dir):
@@ -89,7 +89,7 @@ def test_message_requires_existing_chat(database_dir):
                 """
                 INSERT INTO messages (
                     message_id, chat_id, origin_id, msg,
-                    created_at, updated_at, deleted_at, sequence_number
+                    created_at, updated_at, deleted_at, event_sequence_num
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (

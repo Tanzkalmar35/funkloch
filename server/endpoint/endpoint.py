@@ -178,9 +178,9 @@ class ServerSocketEndpoint:
         Parse the given frame into a MessageEvent.
 
         :param frame: The frame to parse.
-        :type frame: 
+        :type frame:
         :param reply: The reply format.
-        :type reply: 
+        :type reply:
         :return: The parsed frame if successful, otherwise None.
         :rtype: response.MessageEvent | None
         """

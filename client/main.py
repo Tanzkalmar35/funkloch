@@ -32,10 +32,12 @@ class Client:
 
         self.on_message_event_callback: Callable[[response.MessageEvent], None] | None = None
 
-        self._store = store
+        self._db = store
         self._pending: dict[str, Queue] = {}
         self._pending_lock = Lock()
         self._send_lock = Lock()
+
+        self._last_known_event_sequence_num = 0
 
     def _discover_server(self, broadcast_ip: str, discovery_port: int, timeout_s: float) -> response.DiscoverServerResponse:
         BUFFER_SIZE = 1024
@@ -132,45 +134,37 @@ class Client:
         return reply.message
 
     def create_message(self, chat_id: str, message: str) -> request.MessageRecord:
-        try:
-            reply = self._request_message(
-                request.CreateMessageRequest("", chat_id, self.username, message)
-            )
-            # TODO: should receive some event_id via reply?
-            self._store.create_message(chat_id, self.username, message, known_message_id=reply.message_id)
-            return reply
-        except RuntimeError as e:
-            # TODO: remove Runtime Error? try recreate? Is this handled by the UI?
-            raise e
+        reply = self._request_message(
+            request.CreateMessageRequest("", chat_id, self.username, message)
+        )
+        self._db.create_or_replace_message_record(reply)
+        return reply
 
     def get_messages(self, chat_id: str) -> list[request.MessageRecord]:
-        # TODO: get messages from own DB, append latest event_id, request inconsistencies from server with event_id
-        reply = self._request(request.GetMessagesRequest("", chat_id))
+        reply: response.MessagesResponse = self._request(
+            request.GetMessagesRequest("", chat_id, self._last_known_event_sequence_num)
+        )
         if not reply.ok:
-            raise RuntimeError(reply.error or "get_messages failed")
-        return reply.messages
+             raise RuntimeError(reply.error or "get_messages failed")
+        # TODO: does this need to be locked (mutex)?
+        for message in reply.messages:
+            self._db.create_or_replace_message_record(message)
+        self._last_known_event_sequence_num = reply.last_known_event_sequence_num
+        return self._db.get_messages(chat_id)
 
     def update_message(self, message_id: str, message: str) -> request.MessageRecord:
-        try:
-            reply = self._request_message(
-                request.UpdateMessageRequest("", message_id, self.username, message)
-            )
-            self._store.update_message(message_id, self.username, message)  # TODO: event_id via reply
-            return reply
-        except RuntimeError as e:
-            # TODO: remove Runtime Error? try re-update? Is this handled by the UI?
-            raise e
+        reply = self._request_message(
+            request.UpdateMessageRequest("", message_id, self.username, message)
+        )
+        self._db.create_or_replace_message_record(reply)
+        return reply
 
     def delete_message(self, message_id: str) -> request.MessageRecord:
-        try:
-            reply = self._request_message(
-                request.DeleteMessageRequest("", message_id, self.username)
-            )
-            self._store.delete_message(message_id, self.username)  # TODO: event_id via reply
-            return reply
-        except RuntimeError as e:
-            # TODO: remove Runtime Error? try re-delete? Is this handled by the UI?
-            raise e
+        reply = self._request_message(
+            request.DeleteMessageRequest("", message_id, self.username)
+        )
+        self._db.create_or_replace_message_record(reply)
+        return reply
 
     def add_message_event_callback(self, on_event: Callable[[response.MessageEvent], None]):
         """Add a function to be called after a message is created, updated or deleted."""
