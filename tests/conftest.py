@@ -55,6 +55,11 @@ def bob(client_factory):
 
 
 @pytest.fixture
+def charlie(client_factory):
+    return client_factory("charlie")
+
+
+@pytest.fixture
 def wait_until():
     def wait(predicate, *, timeout=2.0, interval=0.01, pump=None):
         deadline = time.monotonic() + timeout

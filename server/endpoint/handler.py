@@ -39,7 +39,7 @@ class MessageHandler:
 
     def handle_get_message(self, req_id: str, chat_id: str, event_seq_number: int | None) -> Any:  # TODO: is this save (multiple threads, clients...)? lock?
         print(f"Is get msg request: req_id={req_id}, chat_id={chat_id}")
-        event_seq = self._db.fetch_last_event_sequence_number()
+        event_seq = self._db.fetch_last_event_sequence_number(chat_id)
         return MessagesResponse(req_id, True, event_seq, messages=self._db.get_messages(chat_id, after_event_sequence_num=event_seq_number))
 
     def handle_update_message(self, req_id: str, msg_id: str, origin_id: str, msg: str):

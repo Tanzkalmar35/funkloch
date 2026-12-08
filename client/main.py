@@ -37,7 +37,8 @@ class Client:
         self._pending_lock = Lock()
         self._send_lock = Lock()
 
-        self._last_known_event_sequence_num = 0
+        self._last_known_event_sequence_num: dict[str, int] = {}
+        self._cursor_lock = Lock()
 
     def _discover_server(self, broadcast_ip: str, discovery_port: int, timeout_s: float) -> response.DiscoverServerResponse:
         BUFFER_SIZE = 1024
@@ -141,15 +142,21 @@ class Client:
         return reply
 
     def get_messages(self, chat_id: str) -> list[request.MessageRecord]:
+        with self._cursor_lock:
+            last_known_event_sequence_num = self._last_known_event_sequence_num.get(chat_id, 0)
         reply: response.MessagesResponse = self._request(
-            request.GetMessagesRequest("", chat_id, self._last_known_event_sequence_num)
+            request.GetMessagesRequest("", chat_id, last_known_event_sequence_num)
         )
         if not reply.ok:
              raise RuntimeError(reply.error or "get_messages failed")
         # TODO: does this need to be locked (mutex)?
         for message in reply.messages:
             self._db.create_or_replace_message_record(message)
-        self._last_known_event_sequence_num = reply.last_known_event_sequence_num
+        with self._cursor_lock:
+            self._last_known_event_sequence_num[chat_id] = max(
+                self._last_known_event_sequence_num.get(chat_id, 0),
+                reply.last_known_event_sequence_num,
+            )
         return self._db.get_messages(chat_id)
 
     def update_message(self, message_id: str, message: str) -> request.MessageRecord:
