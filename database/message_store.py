@@ -13,8 +13,18 @@ class InMemoryMessageStore:
         self._lock = Lock()
         self._last_event_sequence_num: int = 0
 
-    def fetch_last_event_sequence_number(self):
-        return self._last_event_sequence_num
+    def fetch_last_event_sequence_number(self, chat_id: str | None = None):
+        with self._lock:
+            if chat_id is None:
+                return self._last_event_sequence_num
+            return max(
+                (
+                    record.event_sequence_num
+                    for record in self._messages.values()
+                    if record.chat_id == chat_id
+                ),
+                default=0,
+            )
 
     def create_message(
         self,
@@ -98,13 +108,25 @@ class SqliteMessageStore:
         self._conn.isolation_level = None  # autocommit
         # This lock coordinates callers using this instance only, not other instances or processes.
         self._lock = Lock()
+        # We use a global event sequence counter here (a single increasing order across chats).
+        # The client uses chat individual counters for synchronization to avoid skipping over messages in one chat
+        # because the counter was increased by another chat.
+        # A chat’s cursor can safely advance across gaps caused by other chats on the server side
         self._last_event_sequence_num = self.fetch_last_event_sequence_number()
 
-    def fetch_last_event_sequence_number(self):
+    def fetch_last_event_sequence_number(self, chat_id: str | None = None):
         with self._lock:
-            return self._conn.execute(
-                "SELECT COALESCE(MAX(event_sequence_num), 0) FROM messages",
-            ).fetchone()[0]
+            if chat_id is None:
+                row = self._conn.execute(
+                    "SELECT COALESCE(MAX(event_sequence_num), 0) FROM messages",
+                ).fetchone()
+            else:
+                row = self._conn.execute(
+                    "SELECT COALESCE(MAX(event_sequence_num), 0) FROM messages "
+                    "WHERE chat_id = ?",
+                    (chat_id,),
+                ).fetchone()
+            return row[0]
 
     def _row_to_record(self, row) -> MessageRecord:
         return MessageRecord(

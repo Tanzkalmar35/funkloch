@@ -1,7 +1,9 @@
 import logging
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from collections.abc import Callable
+from threading import Barrier
 
 import pytest
 
@@ -81,9 +83,16 @@ def test_slow_client_does_not_block_other_clients(
         wait_until(lambda: len(server._clients) == 2)
 
 
-def test_offline_client_recovers_exact_missed_messages(
-    server: ServerSocketEndpoint, alice: Client, bob: Client, wait_until: Callable, monkeypatch: pytest.MonkeyPatch
+def test_offline_client_recovers_exact_missed_messages_minimal(
+    server: ServerSocketEndpoint, alice: Client, bob: Client, wait_until: Callable[..., Client], monkeypatch: pytest.MonkeyPatch
 ):
+    """
+    Check one chat on one server.
+    - Alice and Bob write messages. Sequence nubmbers are strictly increasing.
+    - Bob disconnects, Alice sends two more messages.
+    - Bob reconnects, and receives the exact missed messages.
+    - Wait for all send, join and leave events to complete before testing to check minimal functionality
+    """
     alice_events = []
     bob_events = []
     alice.add_message_event_callback(alice_events.append)
@@ -102,7 +111,7 @@ def test_offline_client_recovers_exact_missed_messages(
     )
     bob.get_messages("chat")
     last_synced_sequence = max(initial_sequences)
-    assert bob._last_known_event_sequence_num == last_synced_sequence
+    assert bob._last_known_event_sequence_num["chat"] == last_synced_sequence
 
     bob.stop()
     wait_until(lambda: len(server._clients) == 1)
@@ -164,6 +173,134 @@ def test_get_messages_filters_chat_and_deleted(alice):
 
     alice.delete_message(first.message_id)
     assert alice.get_messages("chat-a") == []
+
+
+def test_get_messages_cursor_does_not_skip_other_chats(alice: Client, bob: Client):
+    """
+    Test: A chat-scoped sync cannot permanently skip another chat’s messages.
+    If the client doesn't distinguish it's sync-counters (local seq numbers) between chats, the following scenario might occur:
+    - Chat A (sequence = 1) Chat B (sequence = 2), client knows sequence = 1.
+    - Syncing A advances the client’s cursor to 2.
+    - Syncing B afterward asks for records after 2 and misses its sequence-2 message.
+    """
+
+    first = alice.create_message("chat-a", "one")
+    second = bob.create_message("chat-b", "two")
+
+    assert alice.get_messages("chat-a") == [first]
+    assert alice.get_messages("chat-b") == [second]
+
+
+# BUG: test_concurrent_edits_from_same_revision_conflict allowed?
+@pytest.mark.skip("Discuss if this is a bug or allowed.")
+def test_concurrent_edits_from_same_revision_conflict(alice: Client, client_factory: Callable[..., Client]):
+    """
+    Concurrent edits are serialized, but can still overwrite each other.
+    The lock protects sequence allocation and Store writes, but update_message updates unconditionally.
+    Two edits based on the same old message can both succeed
+    """
+    second_alice = client_factory("alice")
+    message = alice.create_message("chat", "original")
+    assert second_alice.get_messages("chat") == [message]
+
+    barrier = Barrier(2)
+
+    def edit(client, text):
+        barrier.wait(timeout=2)
+        try:
+            return client.update_message(message.message_id, text)
+        except RuntimeError as exc:
+            return exc
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        outcomes = list(
+            executor.map(
+                edit,
+                (alice, second_alice),
+                ("edit from client one", "edit from client two"),
+            )
+        )
+
+    assert sum(isinstance(outcome, request.MessageRecord) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, RuntimeError) for outcome in outcomes) == 1
+
+
+def test_offline_client_recovers_exact_missed_messages_extensive(
+    server: ServerSocketEndpoint,
+    alice: Client,
+    bob: Client,
+    charlie: Client,
+    wait_until: Callable[..., Client],
+):
+    wait_until(lambda: len(server._clients) == 3)
+
+    # TODO: make charlie more aggressive, let him keep sending a lot in a loop in a separate thread.
+
+    def send(message: tuple[Client, str, str]) -> request.MessageRecord:
+        client, chat_id, text = message
+        return client.create_message(chat_id, text)
+
+    def send_in_parallel(
+        messages: list[tuple[Client, str, str]],
+    ) -> list[request.MessageRecord]:
+        with ThreadPoolExecutor(max_workers=len(messages)) as executor:
+            return list(executor.map(send, messages))
+
+    send_in_parallel(
+        [
+            (alice, "chat-a", "alice initial"),
+            (bob, "chat-a", "bob initial"),
+            (bob, "chat-b", "bob initial"),
+            (charlie, "chat-b", "charlie initial"),
+        ]
+    )
+
+    for client, chat_id in (
+        (alice, "chat-a"),
+        (bob, "chat-a"),
+        (bob, "chat-b"),
+        (charlie, "chat-b"),
+    ):
+        client.get_messages(chat_id)
+
+    alice.stop()
+    wait_until(lambda: len(server._clients) == 2)
+
+    send_in_parallel(
+        [
+            (bob, "chat-a", "bob while alice is offline"),
+            (bob, "chat-b", "bob while alice is offline"),
+            (charlie, "chat-b", "charlie while alice is offline"),
+        ]
+    )
+
+    bob.stop()
+    wait_until(lambda: len(server._clients) == 1)
+    charlie.create_message("chat-b", "charlie while alice and bob are offline")
+
+    alice._start_tcp_connection("127.0.0.1", server.tcp_port)
+    bob._start_tcp_connection("127.0.0.1", server.tcp_port)
+    wait_until(lambda: len(server._clients) == 3)
+
+    server_chat_a = {
+        message.message_id: message
+        for message in server.handler._db.get_messages("chat-a")
+    }
+    server_chat_b = {
+        message.message_id: message
+        for message in server.handler._db.get_messages("chat-b")
+    }
+
+    def synced_messages(client: Client, chat_id: str) -> dict[str, request.MessageRecord]:
+        return {
+            message.message_id: message
+            for message in client.get_messages(chat_id)
+        }
+
+    assert synced_messages(alice, "chat-a") == server_chat_a
+    assert synced_messages(bob, "chat-a") == server_chat_a
+    assert synced_messages(bob, "chat-b") == server_chat_b
+    assert synced_messages(charlie, "chat-b") == server_chat_b
 
 
 @pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
