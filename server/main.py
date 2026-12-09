@@ -11,6 +11,7 @@ def main():
     endpoint = ServerSocketEndpoint(SqliteMessageStore(), "0.0.0.0", 5000)
     try:
         endpoint.start()
+        endpoint.wait_for_thread_finish()
     except KeyboardInterrupt:
         pass
     finally:

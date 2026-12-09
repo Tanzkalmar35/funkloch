@@ -59,9 +59,14 @@ class ServerSocketEndpoint:
 
         # Start udp discovery endpoint
 
-        Thread(target=self._serve_discovery, daemon=True).start()
-        Thread(target=self._serve_forever, daemon=True).start()
+        self._discovery_thread = Thread(target=self._serve_discovery, daemon=True)
+        self._serve_forever_thread = Thread(target=self._serve_forever, daemon=True)
+        self._discovery_thread .start()
+        self._serve_forever_thread.start()
 
+    def wait_for_thread_finish(self):
+        if self._serve_forever_thread:
+            self._serve_forever_thread.join()
 
     def _serve_forever(self):
         # Tcp event loop - accepting a connection and serving it
