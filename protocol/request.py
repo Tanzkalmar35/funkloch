@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
 
+# --------------- Client-Server traffic
+
 @dataclass
 class MessageRecord:
     message_id: str
@@ -59,6 +61,19 @@ class DeleteMessageRequest:
     origin_id: str
 
 
+# --------------- Server-Server traffic
+
+@dataclass
+class JoinServerNetworkRequest:
+    node_id: str
+
+
+@dataclass
+class RegisterServerRequest:
+    new_node_id: str
+    cert: str  # Proof that originator is server ring leader
+
+
 type Request = (
     CreateMessageRequest
     | GetMessagesRequest
@@ -67,4 +82,6 @@ type Request = (
     | DiscoverServerRequest
     | RegisterNewUserRequest
     | DeleteMessageRequest
+    | JoinServerNetworkRequest
+    | RegisterServerRequest
 )
