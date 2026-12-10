@@ -3,7 +3,7 @@ from protocol.request import (
     DeleteMessageRequest,
     GetMessagesRequest,
     RegisterNewUserRequest,
-    UpdateMessageRequest, 
+    UpdateMessageRequest,
 )
 from protocol.response import MessageResponse, MessagesResponse, StatusResponse
 from typing import Any
@@ -26,7 +26,7 @@ class MessageHandler:
             case DeleteMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id):
                 return self.handle_delete_message(request_id, message_id, origin_id)
             case RegisterNewUserRequest(username=username):
-                return self.handle_register_user_request(username) 
+                return self.handle_register_user_request(username)
             case _:
                 return StatusResponse(
                     ok=False,
@@ -34,27 +34,31 @@ class MessageHandler:
                 )
 
     def handle_create_message(self, req_id: str, chat_id: str, origin_id: str, msg: str) -> Any:
-        print(f"Is create msg request: req_id={req_id}, chat_id={chat_id}, origin_id={origin_id}, msg={msg}")
+        print(f"Is create msg request: req_id={req_id}, chat_id={
+              chat_id}, origin_id={origin_id}, msg={msg}")
         return MessageResponse(req_id, True, self._db.create_message(chat_id, origin_id, msg))
 
-    def handle_get_message(self, req_id: str, chat_id: str, event_seq_number: int | None) -> Any:  # TODO: is this save (multiple threads, clients...)? lock?
+    # TODO: is this save (multiple threads, clients...)? lock?
+    def handle_get_message(self, req_id: str, chat_id: str, event_seq_number: int | None) -> Any:
         print(f"Is get msg request: req_id={req_id}, chat_id={chat_id}")
         event_seq = self._db.fetch_last_event_sequence_number(chat_id)
         return MessagesResponse(req_id, True, event_seq, messages=self._db.get_messages(chat_id, after_event_sequence_num=event_seq_number))
 
     def handle_update_message(self, req_id: str, msg_id: str, origin_id: str, msg: str):
-        print(f"Is update msg request: req_id={req_id}, msg_id={msg_id}, origin_id={origin_id}, msg={msg}")
+        print(f"Is update msg request: req_id={req_id}, msg_id={
+              msg_id}, origin_id={origin_id}, msg={msg}")
 
         response = self._db.update_message(msg_id, origin_id, msg)
-        if response == None:
+        if response is None:
             return MessageResponse(req_id, False, response, "not found or not owned")
         else:
             return MessageResponse(req_id, True, response)
 
     def handle_delete_message(self, req_id: str, msg_id: str, origin_id: str):
-        print(f"Is delete msg request: req_id={req_id}, msg_id={msg_id}, origin_id={origin_id}")
+        print(f"Is delete msg request: req_id={
+              req_id}, msg_id={msg_id}, origin_id={origin_id}")
         response = self._db.delete_message(msg_id, origin_id)
-        if response == None:
+        if response is None:
             return MessageResponse(req_id, False, response, "not found or not owned")
         else:
             return MessageResponse(req_id, True, response)

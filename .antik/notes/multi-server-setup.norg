@@ -1,0 +1,14 @@
+* Funkloch setup for multiple servers
+** The idea
+   A list of servers forms a ring
+
+** A new server joins the network
+   When a new server joins the network, the following things happen in order:
+
+   - The new server generates a new uuid locally
+   - The new server sends a network request for joining the server network, including its server node id.
+   - The leader server acts upon it, validates it and tells the other servers to update their rings
+   - The leader himself computes the ring and sends that whole ring information back to the new server so it knows where in the ring it sits.
+
+** Implementation details
+   - servers receive a seeding list of 5000...5010. The first server must always be 5000

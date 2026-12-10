@@ -57,12 +57,36 @@ class ServerSocketEndpoint:
         """
         self._running = True
 
-        # Start udp discovery endpoint
-
-        self._discovery_thread = Thread(target=self._serve_discovery, daemon=True)
-        self._serve_forever_thread = Thread(target=self._serve_forever, daemon=True)
-        self._discovery_thread .start()
+        self._discovery_thread = Thread(
+            target=self._serve_discovery, daemon=True)
+        self._serve_forever_thread = Thread(
+            target=self._serve_forever, daemon=True)
+        self._discovery_thread.start()
         self._serve_forever_thread.start()
+
+    def connect(self, seeded_ports: list[int], node_id: str):
+        host = "127.0.0.1"
+
+        for seed in seeded_ports:
+            discovery_socket = socket.socket(
+                socket.AF_INET,
+                socket.SOCK_STREAM
+            )
+
+            try:
+                discovery_socket.settimeout(0.5)
+                discovery_socket.connect((host, seed))
+
+                print(f"Connected to seed node on port {seed}")
+
+                req = request.JoinServerNetworkRequest(node_id)
+                discovery_socket.sendall(req)
+                return discovery_socket
+            except socket.error:
+                discovery_socket.close()
+                continue
+
+        return None
 
     def wait_for_thread_finish(self):
         if self._serve_forever_thread:
@@ -83,10 +107,10 @@ class ServerSocketEndpoint:
 
             self.logger.debug("connection from %s:%s", *addr)
             thread = Thread(
-                target=self._serve_client_connection, args=(conn, addr), daemon=True
+                target=self._serve_client_connection, args=(
+                    conn, addr), daemon=True
             )
             thread.start()
-
 
     def _serve_client_connection(self, conn: socket.socket, addr):
         """
@@ -125,7 +149,8 @@ class ServerSocketEndpoint:
             timeout_value = max(1, round(timeout_s * 1000))
         else:
             timeout_us = int(timeout_s * 1_000_000)
-            timeout_value = struct.pack("@ll", timeout_us // 1_000_000, timeout_us % 1_000_000)
+            timeout_value = struct.pack(
+                "@ll", timeout_us // 1_000_000, timeout_us % 1_000_000)
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, timeout_value)
 
     def _send(self, conn: socket.socket, data: bytes) -> bool:
@@ -160,7 +185,8 @@ class ServerSocketEndpoint:
 
         for conn, addr in clients:
             if not self._send(conn, data):
-                self.logger.warning("dropping client %s:%s: send failed", *addr)
+                self.logger.warning(
+                    "dropping client %s:%s: send failed", *addr)
                 self._drop_client(conn)
 
     def _drop_client(self, conn: socket.socket):
@@ -216,14 +242,17 @@ class ServerSocketEndpoint:
             try:
                 msg = framing.deserialize(data)
             except ValueError:
-                self.logger.debug("malformed datagram from %s", peer)  # keep serving
+                self.logger.debug("malformed datagram from %s",
+                                  peer)  # keep serving
                 continue
             if isinstance(msg, request.DiscoverServerRequest):
-                reply = response.DiscoverServerResponse(True, self._advertised_host(peer), self.address[1])
+                reply = response.DiscoverServerResponse(
+                    True, self._advertised_host(peer), self.address[1])
                 try:
                     self._udp.sendto(serialize(reply), peer)
                 except OSError as exc:
-                    self.logger.warning("discovery reply to %s failed: %s", peer, exc)
+                    self.logger.warning(
+                        "discovery reply to %s failed: %s", peer, exc)
 
     def _advertised_host(self, peer):
         """
@@ -233,7 +262,7 @@ class ServerSocketEndpoint:
         if bound not in ("0.0.0.0", "::", ""):
             return bound
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(peer) # route lookup only, sends nothing
+            probe.connect(peer)  # route lookup only, sends nothing
             return probe.getsockname()[0]
 
     def close(self):
