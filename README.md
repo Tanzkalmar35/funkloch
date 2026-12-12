@@ -33,9 +33,11 @@
 #### Server Join
 
 - LAN-Network-Broadcast
-- ==TODO:== Leader responds with?
-- ==TODO:== Problem handling like client?
-- ==TODO:== What work is assigned?
+  	- Server broadcasts its own virtual node id (a uuid)
+  	- Leader responds with accept/deny
+  	- If accept, the accept message includes the current ring, so the new server can build the ring too and contact relevant servers.
+  	- If accept, leader sorts the new server into the ring and publishes the new servers virtual node id to all other servers, so they can each sort the new server into the ring
+- Sorting a server into the ring means in this case distributing/destroying backups to conform the bidirectional ring.
 
 ## 3. Fault Tolerance
 
