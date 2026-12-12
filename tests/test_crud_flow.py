@@ -69,6 +69,9 @@ def test_slow_client_does_not_block_other_clients(
         stalled.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1024)
         stalled.settimeout(2)
         stalled.connect(("127.0.0.1", server.tcp_port))
+        stalled.sendall(framing.serialize(request.RegisterNewUserRequest("stalled")))
+        registration = framing.recv_frame(stalled)
+        assert isinstance(registration, response.StatusResponse) and registration.ok
         wait_until(lambda: len(server._clients) == 3)
 
         alice.create_message("chat", "x" * (8 * 1024 * 1024))

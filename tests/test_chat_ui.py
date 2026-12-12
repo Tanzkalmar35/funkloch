@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import gc
 
 import pytest
 
@@ -24,6 +25,10 @@ def root():
             window.destroy()
         except tk.TclError:
             pass
+        # Tk objects must be collected on the main thread; a client receive
+        # thread collecting them would abort the interpreter.
+        # Don't delete the collect, the test just will crash !!!!!!
+        gc.collect()
 
 
 @pytest.fixture

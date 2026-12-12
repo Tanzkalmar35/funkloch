@@ -2,8 +2,7 @@ from protocol.request import (
     CreateMessageRequest,
     DeleteMessageRequest,
     GetMessagesRequest,
-    RegisterNewUserRequest,
-    UpdateMessageRequest, 
+    UpdateMessageRequest,
 )
 from protocol.response import MessageResponse, MessagesResponse, StatusResponse
 from typing import Any
@@ -25,8 +24,6 @@ class MessageHandler:
                 return self.handle_update_message(request_id, message_id, origin_id, msg)
             case DeleteMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id):
                 return self.handle_delete_message(request_id, message_id, origin_id)
-            case RegisterNewUserRequest(username=username):
-                return self.handle_register_user_request(username) 
             case _:
                 return StatusResponse(
                     ok=False,
@@ -58,7 +55,3 @@ class MessageHandler:
             return MessageResponse(req_id, False, response, "not found or not owned")
         else:
             return MessageResponse(req_id, True, response)
-
-    def handle_register_user_request(self, username: str) -> Any:
-        print(f"Is new user request: username={username}")
-        return StatusResponse(ok=True, msg="accepted")

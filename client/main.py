@@ -181,8 +181,24 @@ class Client:
     def _start_tcp_connection(self, server_ip: str, port: int):
         self.logger.info(f"Establishing TCP connection: {server_ip}:{port}")
 
-        self.client_tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.client_tcp_socket.connect((server_ip, port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(REQUEST_TIMEOUT)
+            sock.connect((server_ip, port))
+            sock.sendall(framing.serialize(request.RegisterNewUserRequest(self.username)))
+            reply = framing.recv_frame(sock)
+            if not isinstance(reply, response.StatusResponse) or not reply.ok:
+                raise ConnectionError(
+                    reply.msg
+                    if isinstance(reply, response.StatusResponse)
+                    else "registration rejected"
+                )
+        except Exception:
+            sock.close()
+            raise
+
+        sock.settimeout(None)
+        self.client_tcp_socket = sock
 
         receive_thread = Thread(target=self._receive_loop, daemon=True)
         receive_thread.start()

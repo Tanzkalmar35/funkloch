@@ -14,6 +14,7 @@ from .handler import MessageHandler
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5000
 DEFAULT_UDP_PORT = 5000
+HANDSHAKE_TIMEOUT = 5.0
 
 # Requests whose successful reply is also broadcast as a message event.
 _EVENT_KINDS = (
@@ -34,7 +35,7 @@ class ServerSocketEndpoint:
         self.handler = MessageHandler(db=database)
         self.logger = logging.getLogger(__name__)
         self._running = False
-        self._clients: dict[socket.socket, tuple[str, int]] = {}
+        self._clients: dict[socket.socket, tuple[tuple[str, int], str]] = {}
         self._clients_lock = Lock()
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -95,12 +96,12 @@ class ServerSocketEndpoint:
         :param conn: the connection to handle
         :param addr: the client connection to use
         """
-        with self._clients_lock:
-            self._clients[conn] = addr
-
         self._set_send_timeout(conn, 0.5)
 
         try:
+            if not self._register(conn, addr):
+                return
+
             while self._running:
                 frame = recv_frame(conn)
                 if frame is None:
@@ -119,6 +120,38 @@ class ServerSocketEndpoint:
             self.logger.debug("connection %s:%s closed: %s", *addr, exc)
         finally:
             self._drop_client(conn)
+
+    def _register(self, conn: socket.socket, addr) -> bool:
+        """
+        Require a `RegisterNewUserRequest` as the first frame and claim the nickname.
+
+        :return: True if the nickname was registered and the client may proceed.
+        """
+        conn.settimeout(HANDSHAKE_TIMEOUT)
+        try:
+            frame = recv_frame(conn)
+        except (OSError, ValueError) as exc:
+            self.logger.debug("registration from %s:%s failed: %s", *addr, exc)
+            return False
+        finally:
+            conn.settimeout(None)
+
+        if not isinstance(frame, request.RegisterNewUserRequest) or not frame.username.strip():
+            self._send(conn, serialize(response.StatusResponse(False, "registration required")))
+            return False
+
+        username = frame.username.strip()
+        with self._clients_lock:
+            duplicate = any(name == username for _, name in self._clients.values())
+            if not duplicate:
+                self._clients[conn] = (addr, username)
+
+        if duplicate:
+            self.logger.info("rejecting %s:%s: nickname %r already online", *addr, username)
+            self._send(conn, serialize(response.StatusResponse(False, f"nickname {username!r} is already online")))
+            return False
+
+        return self._send(conn, serialize(response.StatusResponse(True, "accepted")))
 
     def _set_send_timeout(self, conn, timeout_s: float):
         if sys.platform == "win32":
@@ -158,7 +191,7 @@ class ServerSocketEndpoint:
         with self._clients_lock:
             clients = list(self._clients.items())
 
-        for conn, addr in clients:
+        for conn, (addr, _username) in clients:
             if not self._send(conn, data):
                 self.logger.warning("dropping client %s:%s: send failed", *addr)
                 self._drop_client(conn)
