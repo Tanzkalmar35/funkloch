@@ -79,7 +79,7 @@ class Client:
         if isinstance(frame, response.MessageEvent):
             if self.on_message_event_callback is not None:
                 self.on_message_event_callback(frame)
-        elif isinstance(frame, (response.MessageResponse, response.MessagesResponse)):
+        elif isinstance(frame, (response.MessageResponse, response.MessagesResponse, response.RoomsResponse)):
             with self._pending_lock:
                 pending = self._pending.get(frame.request_id)
             if pending is not None:
@@ -158,6 +158,12 @@ class Client:
                 reply.last_known_event_sequence_num,
             )
         return self._db.get_messages(chat_id)
+
+    def get_rooms(self) -> list[str]:
+        reply: response.RoomsResponse = self._request(request.GetRoomsRequest(""))
+        if not reply.ok:
+            raise RuntimeError("get_rooms failed")
+        return reply.rooms
 
     def update_message(self, message_id: str, message: str) -> request.MessageRecord:
         reply = self._request_message(

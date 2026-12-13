@@ -86,3 +86,28 @@ def test_replaced_records_preserve_highest_sequence(store):
     assert store.get_messages("chat") == [latest]
     following = store.create_message("chat", "bob", "next")
     assert following.event_sequence_num > latest.event_sequence_num
+
+
+def test_get_rooms_lists_chats_with_messages(store):
+    store.create_message("b", "alice", "hello")
+    store.create_message("a", "bob", "hello")
+    store.create_message("a", "alice", "again")
+
+    assert store.get_rooms() == ["a", "b"]
+
+
+def test_get_rooms_keeps_room_with_only_deleted_messages(store):
+    created = store.create_message("gone", "alice", "hello")
+    store.delete_message(created.message_id, "alice")
+
+    assert store.get_rooms() == ["gone"]
+
+
+def test_sqlite_get_rooms_ignores_empty_chats(tmp_path, monkeypatch):
+    monkeypatch.setattr("database.database_connection.DATA_DIR", tmp_path)
+    store = SqliteMessageStore(id=1)
+    store._conn.execute(
+        "INSERT INTO chats (chat_id, name, owner_server_id) VALUES ('empty', 'empty', 'local')"
+    )
+
+    assert store.get_rooms() == []

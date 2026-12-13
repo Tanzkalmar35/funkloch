@@ -6,6 +6,7 @@ from protocol.request import (
     MessageRecord,
     CreateMessageRequest,
     GetMessagesRequest,
+    GetRoomsRequest,
     UpdateMessageRequest,
     DeleteMessageRequest,
 )
@@ -13,6 +14,7 @@ from protocol.response import (
     DiscoverServerResponse,
     MessageResponse,
     MessagesResponse,
+    RoomsResponse,
     MessageEvent,
 )
 
@@ -30,12 +32,15 @@ RECORD = MessageRecord(
         RECORD,
         CreateMessageRequest("r1", "chat1", "alice", "Hello! Grüße 👋"),
         GetMessagesRequest("r2", "chat1", 0),
+        GetRoomsRequest("r6"),
         UpdateMessageRequest("r3", "msg1", "alice", "Edited"),
         DeleteMessageRequest("r4", "msg1", "alice"),
         MessageResponse("r1", True, RECORD),
         MessageResponse("r3", False, error="Message not found"),
         MessagesResponse("r2", True, 0, [RECORD]),
         MessagesResponse("r5", True, 0),
+        RoomsResponse("r6", True, ["chat1", "chat2"]),
+        RoomsResponse("r7", True),
         MessageEvent("created", RECORD),
         MessageEvent("updated", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 2)),
         MessageEvent("deleted", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 3, 3)),

@@ -58,6 +58,10 @@ class InMemoryMessageStore:
             ]
         return sorted(messages, key=lambda record: (record.created_at, record.message_id))
 
+    def get_rooms(self) -> list[str]:
+        with self._lock:
+            return sorted({record.chat_id for record in self._messages.values()})
+
     def update_message(self, message_id: str, origin_id: str, msg: str) -> MessageRecord | None:
         with self._lock:
             record = self._messages.get(message_id)
@@ -190,6 +194,13 @@ class SqliteMessageStore:
                     (chat_id, after_event_sequence_num),
                 ).fetchall()
         return [self._row_to_record(r) for r in rows]
+
+    def get_rooms(self) -> list[str]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT DISTINCT chat_id FROM messages ORDER BY chat_id"
+            ).fetchall()
+        return [row["chat_id"] for row in rows]
 
     def update_message(self, message_id: str, origin_id: str, msg: str) -> MessageRecord | None:
         now = time.time_ns() // 1_000_000

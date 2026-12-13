@@ -162,14 +162,12 @@ class SidebarView(tk.Frame):
         self._active_room = active_room
 
         self.rooms_listbox.delete(0, tk.END)
-        active_idx = 0
-        for idx, room in enumerate(self._rooms):
+        for room in self._rooms:
             prefix = " ● " if room in unread_rooms else "   "
             self.rooms_listbox.insert(tk.END, f"{prefix}#{room}")
-            if room == active_room:
-                active_idx = idx
 
-        if self._rooms:
-            self.rooms_listbox.selection_clear(0, tk.END)
+        self.rooms_listbox.selection_clear(0, tk.END)
+        if active_room in self._rooms:
+            active_idx = self._rooms.index(active_room)
             self.rooms_listbox.selection_set(active_idx)
             self.rooms_listbox.activate(active_idx)

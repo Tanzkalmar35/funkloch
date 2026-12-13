@@ -38,4 +38,11 @@ class MessageEvent:
     message: MessageRecord
 
 
-type Response = StatusResponse | DiscoverServerResponse | MessageResponse | MessagesResponse | MessageEvent
+@dataclass
+class RoomsResponse:
+    request_id: str
+    ok: bool
+    rooms: list[str] = field(default_factory=list)
+
+
+type Response = StatusResponse | DiscoverServerResponse | MessageResponse | MessagesResponse | RoomsResponse | MessageEvent

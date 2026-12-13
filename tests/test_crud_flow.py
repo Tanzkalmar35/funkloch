@@ -178,6 +178,13 @@ def test_get_messages_filters_chat_and_deleted(alice):
     assert alice.get_messages("chat-a") == []
 
 
+def test_get_rooms_lists_all_chats(alice: Client, bob: Client):
+    alice.create_message("chat-a", "one")
+    bob.create_message("chat-b", "two")
+
+    assert alice.get_rooms() == ["chat-a", "chat-b"]
+
+
 def test_get_messages_cursor_does_not_skip_other_chats(alice: Client, bob: Client):
     """
     Test: A chat-scoped sync cannot permanently skip another chat’s messages.

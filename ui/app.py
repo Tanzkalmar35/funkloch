@@ -218,13 +218,11 @@ class ChatUI:
         self._sync_sidebar()
 
     def _create_room(self, room_name: str):
-        self._register_room(room_name)
         self._switch_room(room_name)
 
     def _switch_room(self, new_chat_id: str):
         self.chat_id = new_chat_id
         self._unread_rooms.discard(new_chat_id)
-        self._register_room(new_chat_id)
         self._sync_sidebar()
 
         self.chat_view.set_room(self.chat_id)
@@ -381,6 +379,7 @@ class ChatUI:
         Thread(target=worker, daemon=True).start()
 
     def _on_message_sent(self, record: MessageRecord):
+        self._register_room(record.chat_id)
         if record.message_id not in self._seen_ids:
             self._messages.append(record)
             self._seen_ids.add(record.message_id)
