@@ -79,7 +79,7 @@ class Client:
         if isinstance(frame, response.MessageEvent):
             if self.on_message_event_callback is not None:
                 self.on_message_event_callback(frame)
-        elif isinstance(frame, (response.MessageResponse, response.MessagesResponse)):
+        elif isinstance(frame, (response.MessageResponse, response.MessagesResponse, response.RoomsResponse)):
             with self._pending_lock:
                 pending = self._pending.get(frame.request_id)
             if pending is not None:
@@ -159,6 +159,12 @@ class Client:
             )
         return self._db.get_messages(chat_id)
 
+    def get_rooms(self) -> list[str]:
+        reply: response.RoomsResponse = self._request(request.GetRoomsRequest(""))
+        if not reply.ok:
+            raise RuntimeError("get_rooms failed")
+        return reply.rooms
+
     def update_message(self, message_id: str, message: str) -> request.MessageRecord:
         reply = self._request_message(
             request.UpdateMessageRequest("", message_id, self.username, message)
@@ -181,8 +187,24 @@ class Client:
     def _start_tcp_connection(self, server_ip: str, port: int):
         self.logger.info(f"Establishing TCP connection: {server_ip}:{port}")
 
-        self.client_tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self.client_tcp_socket.connect((server_ip, port))
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            sock.settimeout(REQUEST_TIMEOUT)
+            sock.connect((server_ip, port))
+            sock.sendall(framing.serialize(request.RegisterNewUserRequest(self.username)))
+            reply = framing.recv_frame(sock)
+            if not isinstance(reply, response.StatusResponse) or not reply.ok:
+                raise ConnectionError(
+                    reply.msg
+                    if isinstance(reply, response.StatusResponse)
+                    else "registration rejected"
+                )
+        except Exception:
+            sock.close()
+            raise
+
+        sock.settimeout(None)
+        self.client_tcp_socket = sock
 
         receive_thread = Thread(target=self._receive_loop, daemon=True)
         receive_thread.start()

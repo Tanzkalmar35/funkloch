@@ -29,6 +29,11 @@ class GetMessagesRequest:
 
 
 @dataclass
+class GetRoomsRequest:
+    request_id: str
+
+
+@dataclass
 class UpdateMessageRequest:
     request_id: str
     message_id: str
@@ -57,6 +62,7 @@ class DeleteMessageRequest:
 type Request = (
     CreateMessageRequest
     | GetMessagesRequest
+    | GetRoomsRequest
     | UpdateMessageRequest
     | DiscoverServerRequest
     | RegisterNewUserRequest

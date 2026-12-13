@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+import gc
 
 import pytest
 
@@ -24,6 +25,10 @@ def root():
             window.destroy()
         except tk.TclError:
             pass
+        # Tk objects must be collected on the main thread; a client receive
+        # thread collecting them would abort the interpreter.
+        # Don't delete the collect, the test just will crash !!!!!!
+        gc.collect()
 
 
 @pytest.fixture
@@ -105,3 +110,27 @@ def test_edit_and_delete_own_message(ui, alice, root, chat_text, pump_until, mon
     monkeypatch.setattr("main.messagebox.askyesno", lambda *args, **kwargs: True)
     ui._delete_selected_message()
     pump_until(lambda: "after edit" not in chat_text())
+
+
+def test_server_rooms_appear_in_sidebar(ui, alice, bob):
+    bob.create_message("random", "hello")
+
+    discovered = ui._extract_rooms_from_client([])
+    ui._on_connected(alice.get_messages("general"), discovered)
+
+    assert any("#random" in room for room in ui.sidebar_view.rooms_listbox.get(0, tk.END))
+
+
+def test_empty_room_hidden_until_first_message(ui, alice, pump_until):
+    ui._on_connected(alice.get_messages("general"))
+    ui._create_room("draft")
+
+    def rooms():
+        return ui.sidebar_view.rooms_listbox.get(0, tk.END)
+
+    assert all("#draft" not in room for room in rooms())
+
+    ui.entry.insert(0, "first message")
+    ui.send_message()
+
+    pump_until(lambda: any("#draft" in room for room in rooms()))

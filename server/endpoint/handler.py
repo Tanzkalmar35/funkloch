@@ -2,10 +2,10 @@ from protocol.request import (
     CreateMessageRequest,
     DeleteMessageRequest,
     GetMessagesRequest,
-    RegisterNewUserRequest,
-    UpdateMessageRequest, 
+    GetRoomsRequest,
+    UpdateMessageRequest,
 )
-from protocol.response import MessageResponse, MessagesResponse, StatusResponse
+from protocol.response import MessageResponse, MessagesResponse, RoomsResponse, StatusResponse
 from typing import Any
 
 from database.message_store import MessageStore
@@ -21,12 +21,12 @@ class MessageHandler:
                 return self.handle_create_message(request_id, chat_id, origin_id, msg)
             case GetMessagesRequest(request_id=request_id, chat_id=chat_id, last_known_event_sequence_num=event_seq_number):
                 return self.handle_get_message(request_id, chat_id, event_seq_number)
+            case GetRoomsRequest(request_id=request_id):
+                return self.handle_get_rooms(request_id)
             case UpdateMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id, msg=msg):
                 return self.handle_update_message(request_id, message_id, origin_id, msg)
             case DeleteMessageRequest(request_id=request_id, message_id=message_id, origin_id=origin_id):
                 return self.handle_delete_message(request_id, message_id, origin_id)
-            case RegisterNewUserRequest(username=username):
-                return self.handle_register_user_request(username) 
             case _:
                 return StatusResponse(
                     ok=False,
@@ -41,6 +41,9 @@ class MessageHandler:
         print(f"Is get msg request: req_id={req_id}, chat_id={chat_id}")
         event_seq = self._db.fetch_last_event_sequence_number(chat_id)
         return MessagesResponse(req_id, True, event_seq, messages=self._db.get_messages(chat_id, after_event_sequence_num=event_seq_number))
+
+    def handle_get_rooms(self, req_id: str) -> Any:
+        return RoomsResponse(req_id, True, self._db.get_rooms())
 
     def handle_update_message(self, req_id: str, msg_id: str, origin_id: str, msg: str):
         print(f"Is update msg request: req_id={req_id}, msg_id={msg_id}, origin_id={origin_id}, msg={msg}")
@@ -58,7 +61,3 @@ class MessageHandler:
             return MessageResponse(req_id, False, response, "not found or not owned")
         else:
             return MessageResponse(req_id, True, response)
-
-    def handle_register_user_request(self, username: str) -> Any:
-        print(f"Is new user request: username={username}")
-        return StatusResponse(ok=True, msg="accepted")

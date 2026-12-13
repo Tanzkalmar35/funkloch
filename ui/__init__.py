@@ -1,0 +1,33 @@
+# Colors
+BG_DARK = "#111b21"
+BG_CHAT = "#0b141a"
+BG_PANEL = "#202c33"
+BG_INPUT = "#2a3942"
+BG_HOVER = "#374852"
+DIVIDER = "#2a3942"
+
+ACCENT = "#00a884"
+ACCENT_HOVER = "#06cf9c"
+
+TEXT_PRIMARY = "#e9edef"
+TEXT_MUTED = "#d1d7db"
+TEXT_SECONDARY = "#8696a0"
+
+OWN_MSG = "#53bdeb"
+STATUS_OK = "#25d366"
+STATUS_ERR = "#f15c6d"
+
+# Fonts
+FONT_FAMILY = "Arial"
+FONT_TITLE = (FONT_FAMILY, 24, "bold")
+FONT_HEADER = (FONT_FAMILY, 14, "bold")
+FONT_SUBHEADER = (FONT_FAMILY, 12, "bold")
+FONT_BODY = (FONT_FAMILY, 12)
+FONT_INPUT = (FONT_FAMILY, 13)
+FONT_BUTTON = (FONT_FAMILY, 11, "bold")
+FONT_SMALL = (FONT_FAMILY, 10)
+FONT_SMALL_BOLD = (FONT_FAMILY, 9, "bold")
+
+from ui.app import ChatUI
+
+__all__ = ["ChatUI"]
