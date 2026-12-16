@@ -1,3 +1,4 @@
+from protocol.framing import Frame
 from protocol.request import (
     CreateMessageRequest,
     DeleteMessageRequest,
@@ -17,8 +18,8 @@ class MessageHandler:
     def __init__(self, db: MessageStore):
         self._db = db
 
-    def handle(self, msg: Any) -> Any:
-        match msg:
+    def handle(self, frame: Frame) -> Any:
+        match frame:
             case CreateMessageRequest(request_id=request_id, chat_id=chat_id, origin_id=origin_id, msg=msg):
                 return self.handle_create_message(request_id, chat_id, origin_id, msg)
             case GetMessagesRequest(request_id=request_id, chat_id=chat_id, last_known_event_sequence_num=event_seq_number):
@@ -32,7 +33,7 @@ class MessageHandler:
             case _:
                 return StatusResponse(
                     ok=False,
-                    msg=f"Unsupported request: {type(msg).__name__}"
+                    msg=f"Unsupported request: {type(frame).__name__}"
                 )
 
     def handle_create_message(self, req_id: str, chat_id: str, origin_id: str, msg: str) -> Any:

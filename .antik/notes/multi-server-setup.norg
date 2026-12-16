@@ -1,4 +1,15 @@
 * Funkloch setup for multiple servers
+** Todos
+   - (-) Establishing a multi-server network connection and forming a ring
+   --- (x) Each server generates its own node_id (uuid)
+   --- (x) Servers receive a seed list (5000...5010)
+   --- (-) Servers have a hashing function that computes the agent_id into a deterministic ring
+   --- (-) On connect, the new server sends a connection request to the first server it finds
+   --- (-) When a server receives a conn request from another server, forward to leader
+   --- (-) Upon receiving a new server join request as leader
+   ---- (-) Authenticate the new server (public-private keypair)
+   ---- (-) Send a message to al servers confirming that the new server joined (including its node_id for their own ring)
+
 ** The idea
    A list of servers forms a ring
 

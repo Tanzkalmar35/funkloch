@@ -66,12 +66,13 @@ class DeleteMessageRequest:
 @dataclass
 class JoinServerNetworkRequest:
     node_id: str
+    lat: float
+    long: float
 
 
 @dataclass
 class RegisterServerRequest:
     new_node_id: str
-    cert: str  # Proof that originator is server ring leader
 
 
 type Request = (

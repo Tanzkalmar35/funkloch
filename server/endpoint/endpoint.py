@@ -3,6 +3,8 @@ import logging
 import socket
 import struct
 import sys
+import uuid
+import time
 from threading import Lock, Thread
 
 from protocol import framing, request, response
@@ -65,33 +67,38 @@ class ServerSocketEndpoint:
         self._discovery_thread.start()
         self._serve_forever_thread.start()
 
-    def connect(self, seeded_ports: list[int], node_id: str):
-        host = "127.0.0.1"
+    def setup(self, vnode_id: str, lat: float, long: float, retries=5, timeout=2.0):
+        msg = request.JoinServerNetworkRequest(vnode_id, lat, long)
 
-        for seed in seeded_ports:
-            discovery_socket = socket.socket(
-                socket.AF_INET,
-                socket.SOCK_STREAM
-            )
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            for _ in range(retries):
+                s.sendto(framing.serialize(msg), ("<broadcast>", DEFAULT_PORT))
+                deadline = time.monotonic() + timeout
 
-            try:
-                discovery_socket.settimeout(0.5)
-                discovery_socket.connect((host, seed))
+                while (left := deadline - time.monotonic()) > 0:
+                    s.settimeout(left)
+                    try:
+                        r = recv_frame(s)
+                        if not isinstance(r, response.JoinServerNetworkResponse):
+                            raise TypeError(f"Expected to receive DiscoverServerResponse, got {type(r).__name__}")
+                        if not r.accepted:
+                            raise ValueError("Server network not accepting this server's join request!")
 
-                print(f"Connected to seed node on port {seed}")
-
-                req = request.JoinServerNetworkRequest(node_id)
-                discovery_socket.sendall(req)
-                return discovery_socket
-            except socket.error:
-                discovery_socket.close()
-                continue
-
+                        self._construct_ring(r.current_ring)
+                    except socket.timeout:
+                        break
+                    except (ValueError, KeyError, TypeError):
+                        continue
         return None
+
 
     def wait_for_thread_finish(self):
         if self._serve_forever_thread:
             self._serve_forever_thread.join()
+
+    def _construct_ring(self, baseline: list[response.JoinServerNetworkResponse.RingNode]):
+        print(baseline)
 
     def _serve_forever(self):
         # Tcp event loop - accepting a connection and serving it
