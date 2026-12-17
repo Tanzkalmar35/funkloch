@@ -2,9 +2,9 @@ import logging
 
 import uuid
 import config
+import manager
 
-from database.message_store import SqliteMessageStore
-from server.endpoint.endpoint import ServerSocketEndpoint
+from protocol import dto
 
 
 def main():
@@ -14,16 +14,8 @@ def main():
     )
 
     vnode_id = uuid.uuid4().hex
-
-    endpoint = ServerSocketEndpoint(SqliteMessageStore(), "0.0.0.0", cfg.port)
-    try:
-        endpoint.start()
-        endpoint.setup(vnode_id, 0.0, 0.0)
-        endpoint.wait_for_thread_finish()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        endpoint.close()
+    vnode = dto.RingNode(vnode_id, cfg.lat, cfg.long)
+    manager.ServerManager(cfg.port, vnode, )
 
 
 if __name__ == "__main__":

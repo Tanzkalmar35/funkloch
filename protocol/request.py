@@ -65,7 +65,7 @@ class DeleteMessageRequest:
 
 @dataclass
 class JoinServerNetworkRequest:
-    node_id: str
+    vnode_id: str
     lat: float
     long: float
 
@@ -73,6 +73,8 @@ class JoinServerNetworkRequest:
 @dataclass
 class RegisterServerRequest:
     new_node_id: str
+    lat: float
+    long: float
 
 
 type Request = (

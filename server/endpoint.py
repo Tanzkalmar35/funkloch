@@ -3,15 +3,14 @@ import logging
 import socket
 import struct
 import sys
-import uuid
 import time
-from threading import Lock, Thread
 
+from server import ring
+from threading import Lock, Thread
 from protocol import framing, request, response
 from protocol.framing import recv_frame, serialize
+from protocol import dto
 from database.message_store import MessageStore
-
-from .handler import MessageHandler
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5000
@@ -30,20 +29,21 @@ class ServerSocketEndpoint:
     def __init__(
         self,
         database: MessageStore,
+        handle_req,
         host: str = DEFAULT_HOST,
         tcp_port: int = DEFAULT_PORT,
         udp_port: int = DEFAULT_UDP_PORT,
     ):
-        self.handler = MessageHandler(db=database)
         self.logger = logging.getLogger(__name__)
         self._running = False
         self._clients: dict[socket.socket, tuple[tuple[str, int], str]] = {}
         self._clients_lock = Lock()
+        self._handle_req = handle_req
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._udp.bind((host, udp_port))
-        self._udp.settimeout(0.5)          # so close() can stop the loop
+        self._udp.settimeout(0.5)
         self.udp_port = self._udp.getsockname()[1]
 
         self._socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -67,7 +67,7 @@ class ServerSocketEndpoint:
         self._discovery_thread.start()
         self._serve_forever_thread.start()
 
-    def setup(self, vnode_id: str, lat: float, long: float, retries=5, timeout=2.0):
+    def setup(self, vnode_id: str, lat: float, long: float, retries=5, timeout=2.0) -> list[dto.RingNode]:
         msg = request.JoinServerNetworkRequest(vnode_id, lat, long)
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
@@ -81,24 +81,24 @@ class ServerSocketEndpoint:
                     try:
                         r = recv_frame(s)
                         if not isinstance(r, response.JoinServerNetworkResponse):
-                            raise TypeError(f"Expected to receive DiscoverServerResponse, got {type(r).__name__}")
+                            raise TypeError(f"Expected to receive DiscoverServerResponse, got {
+                                            type(r).__name__}")
                         if not r.accepted:
-                            raise ValueError("Server network not accepting this server's join request!")
+                            raise ValueError(
+                                "Server network not accepting this server's join request!")
 
-                        self._construct_ring(r.current_ring)
+                        self._node = dto.RingNode(vnode_id, lat, long)
+                        server_ring = ring.add_node(r.current_ring, self._node)
+                        self._ring = server_ring
                     except socket.timeout:
                         break
                     except (ValueError, KeyError, TypeError):
                         continue
         return None
 
-
     def wait_for_thread_finish(self):
         if self._serve_forever_thread:
             self._serve_forever_thread.join()
-
-    def _construct_ring(self, baseline: list[response.JoinServerNetworkResponse.RingNode]):
-        print(baseline)
 
     def _serve_forever(self):
         # Tcp event loop - accepting a connection and serving it
@@ -135,11 +135,12 @@ class ServerSocketEndpoint:
 
             while self._running:
                 frame = recv_frame(conn)
-                if frame is None:
+                if frame is None or not isinstance(frame, request.Request):
                     break
 
-                reply = self.handler.handle(frame)
+                reply = self._handle_req(conn, frame)
                 send_success = self._send(conn, serialize(reply))
+
                 if reply is None or not send_success:
                     self.logger.warning("dropping %s:%s: send failed", *addr)
                     break

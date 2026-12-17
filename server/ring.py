@@ -14,7 +14,7 @@ def ring_position(vnode_id: str, lat: float, lon: float) -> int:
     key = f"{vid}|{lat:.6f}|{lon:.6f}".encode()
     return int.from_bytes(hashlib.sha256(key).digest(), "big")
 
- 
+
 def add_node(ring: list[dto.RingNode], node: dto.RingNode) -> list[dto.RingNode]:
     if any(e.vnode_id == node.vnode_id for e in ring):
         return ring                                  # already a member
