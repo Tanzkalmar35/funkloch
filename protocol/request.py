@@ -110,6 +110,7 @@ type Request = (
 REQUEST_TYPES = (
     CreateMessageRequest,
     GetMessagesRequest,
+    GetRoomsRequest,
     UpdateMessageRequest,
     DiscoverServerRequest,
     RegisterNewUserRequest,

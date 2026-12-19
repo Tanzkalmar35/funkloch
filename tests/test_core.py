@@ -91,9 +91,19 @@ def udp_request(server, frame):
     return framing.deserialize(data)
 
 
+def register(conn):
+    conn.sendall(
+        framing.serialize(request.RegisterNewUserRequest(f"raw-{uuid.uuid4().hex}"))
+    )
+    reply = framing.recv_frame(conn)
+    assert isinstance(reply, response.StatusResponse)
+    assert reply.ok
+
+
 def tcp_request(server, frame):
     with socket.create_connection(("127.0.0.1", server.port), timeout=2.0) as conn:
         conn.settimeout(2.0)
+        register(conn)
         conn.sendall(framing.serialize(frame))
         return framing.recv_frame(conn)
 
@@ -257,6 +267,8 @@ def test_clients_on_both_servers_receive_events(server_factory):
     ) as client_b:
         client_a.settimeout(2.0)
         client_b.settimeout(2.0)
+        register(client_a)
+        register(client_b)
         wait_until(lambda: len(first.endpoint._clients) == 1)
         wait_until(lambda: len(second.endpoint._clients) == 1)
 

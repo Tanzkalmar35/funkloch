@@ -24,6 +24,14 @@ _EVENT_KINDS = (
     (request.DeleteMessageRequest, "deleted"),
 )
 
+# One-shot requests from peer servers. They do not register as chat clients.
+_SERVER_REQUEST_TYPES = (
+    request.JoinServerNetworkRequest,
+    request.RegisterServerRequest,
+    request.LeaveServerNetworkRequest,
+    request.ReplicateMessageRequest,
+)
+
 
 class ServerSocketEndpoint:
     def __init__(
@@ -216,8 +224,17 @@ class ServerSocketEndpoint:
         finally:
             conn.settimeout(None)
 
+        if isinstance(frame, _SERVER_REQUEST_TYPES):
+            reply = self._handle_req(conn, frame)
+            if reply is not None:
+                self.send(conn, serialize(reply))
+                event = self._event_for(frame, reply)
+                if event is not None:
+                    self._broadcast(event)
+            return False
+
         if not isinstance(frame, request.RegisterNewUserRequest) or not frame.username.strip():
-            self._send(conn, serialize(response.StatusResponse(False, "registration required")))
+            self.send(conn, serialize(response.StatusResponse(False, "registration required")))
             return False
 
         username = frame.username.strip()
@@ -228,10 +245,10 @@ class ServerSocketEndpoint:
 
         if duplicate:
             self.logger.info("rejecting %s:%s: nickname %r already online", *addr, username)
-            self._send(conn, serialize(response.StatusResponse(False, f"nickname {username!r} is already online")))
+            self.send(conn, serialize(response.StatusResponse(False, f"nickname {username!r} is already online")))
             return False
 
-        return self._send(conn, serialize(response.StatusResponse(True, "accepted")))
+        return self.send(conn, serialize(response.StatusResponse(True, "accepted")))
 
     def _set_send_timeout(self, conn, timeout_s: float):
         if sys.platform == "win32":
