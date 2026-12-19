@@ -10,11 +10,11 @@ from threading import Lock, Thread
 from protocol import framing, request, response
 from protocol.framing import recv_frame, serialize
 from protocol import dto
-from database.message_store import MessageStore
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 5000
 DEFAULT_UDP_PORT = 5000
+PEER_TIMEOUT = 2.0
 HANDSHAKE_TIMEOUT = 5.0
 
 # Requests whose successful reply is also broadcast as a message event.
@@ -28,17 +28,18 @@ _EVENT_KINDS = (
 class ServerSocketEndpoint:
     def __init__(
         self,
-        database: MessageStore,
         handle_req,
         host: str = DEFAULT_HOST,
         tcp_port: int = DEFAULT_PORT,
         udp_port: int = DEFAULT_UDP_PORT,
+        handle_join=None,
     ):
         self.logger = logging.getLogger(__name__)
         self._running = False
         self._clients: dict[socket.socket, tuple[tuple[str, int], str]] = {}
         self._clients_lock = Lock()
         self._handle_req = handle_req
+        self._handle_join = handle_join
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -67,34 +68,79 @@ class ServerSocketEndpoint:
         self._discovery_thread.start()
         self._serve_forever_thread.start()
 
-    def setup(self, vnode_id: str, lat: float, long: float, retries=5, timeout=2.0) -> list[dto.RingNode]:
-        msg = request.JoinServerNetworkRequest(vnode_id, lat, long)
+    def setup(
+        self,
+        vnode_id: str,
+        lat: float,
+        long: float,
+        host: str = "",
+        port: int = 0,
+        retries=5,
+        timeout=2.0,
+    ) -> list[dto.RingNode] | None:
+        host = host or self.advertised_host()
+        port = port or self.tcp_port
+        msg = request.JoinServerNetworkRequest(vnode_id, lat, long, host, port)
 
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
             for _ in range(retries):
-                s.sendto(framing.serialize(msg), ("<broadcast>", DEFAULT_PORT))
+                s.sendto(framing.serialize(msg), ("<broadcast>", self.udp_port))
                 deadline = time.monotonic() + timeout
 
                 while (left := deadline - time.monotonic()) > 0:
                     s.settimeout(left)
                     try:
-                        r = recv_frame(s)
+                        data, _ = s.recvfrom(64 * 1024)
+                        r = framing.deserialize(data)
                         if not isinstance(r, response.JoinServerNetworkResponse):
-                            raise TypeError(f"Expected to receive DiscoverServerResponse, got {
-                                            type(r).__name__}")
+                            raise TypeError(
+                                "Expected to receive JoinServerNetworkResponse, "
+                                f"got {type(r).__name__}"
+                            )
                         if not r.accepted:
                             raise ValueError(
                                 "Server network not accepting this server's join request!")
 
-                        self._node = dto.RingNode(vnode_id, lat, long)
+                        self._node = dto.RingNode(
+                            vnode_id, lat, long, host, port)
                         server_ring = ring.add_node(r.current_ring, self._node)
-                        self._ring = server_ring
+                        return server_ring
                     except socket.timeout:
                         break
                     except (ValueError, KeyError, TypeError):
                         continue
         return None
+
+    def send(self, conn: socket.socket, data: bytes) -> bool:
+        """
+        Send a full frame; False if the connection is gone.
+
+        :param conn: The connection to send the data to.
+        :type conn: socket.socket
+        :param data: The data to send.
+        :type data: bytes
+        :return: A flag indicating if the send was successful.
+        :rtype: bool
+        """
+        try:
+            conn.sendall(data)
+        except OSError:
+            return False
+
+        return True
+
+    def send_request(self, host: str, port: int, frame) -> response.Response | None:
+        """Send one request to a peer server and return its reply."""
+        try:
+            with socket.create_connection((host, port), timeout=PEER_TIMEOUT) as conn:
+                conn.settimeout(PEER_TIMEOUT)
+                conn.sendall(serialize(frame))
+                return recv_frame(conn)
+        except Exception as exc:
+            self.logger.warning(
+                "peer request to %s:%s failed: %s", host, port, exc)
+            return None
 
     def wait_for_thread_finish(self):
         if self._serve_forever_thread:
@@ -135,13 +181,15 @@ class ServerSocketEndpoint:
 
             while self._running:
                 frame = recv_frame(conn)
-                if frame is None or not isinstance(frame, request.Request):
+                if frame is None or not isinstance(frame, request.REQUEST_TYPES):
                     break
 
                 reply = self._handle_req(conn, frame)
-                send_success = self._send(conn, serialize(reply))
+                if reply is None:
+                    # Fire-and-forget request: no reply frame is sent.
+                    continue
 
-                if reply is None or not send_success:
+                if not self.send(conn, serialize(reply)):
                     self.logger.warning("dropping %s:%s: send failed", *addr)
                     break
 
@@ -194,27 +242,9 @@ class ServerSocketEndpoint:
                 "@ll", timeout_us // 1_000_000, timeout_us % 1_000_000)
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, timeout_value)
 
-    def _send(self, conn: socket.socket, data: bytes) -> bool:
-        """
-        Send a full frame; False if the connection is gone.
-
-        :param conn: The connection to send the data to.
-        :type conn: socket.socket
-        :param data: The data to send.
-        :type data: bytes
-        :return: A flag indicating if the send was successful.
-        :rtype: bool
-        """
-        try:
-            conn.sendall(data)
-        except OSError:
-            return False
-
-        return True
-
     def _broadcast(self, event: response.MessageEvent):
         """
-        Broadcast an event to all connected sockets
+        Broadcast an event to all connected chat clients
 
         :param event: The event to broadcast
         :type event: response.MessageEvent
@@ -225,7 +255,7 @@ class ServerSocketEndpoint:
             clients = list(self._clients.items())
 
         for conn, (addr, _username) in clients:
-            if not self._send(conn, data):
+            if not self.send(conn, data):
                 self.logger.warning(
                     "dropping client %s:%s: send failed", *addr)
                 self._drop_client(conn)
@@ -234,7 +264,7 @@ class ServerSocketEndpoint:
         """
         Disconnects a client
 
-        :param conn: the client connection to disconnect
+        :param conn: The client connection to disconnect
         :type conn: socket.socket
         """
         with self._clients_lock:
@@ -256,6 +286,11 @@ class ServerSocketEndpoint:
         :return: The parsed frame if successful, otherwise None.
         :rtype: response.MessageEvent | None
         """
+        if isinstance(frame, request.ReplicateMessageRequest):
+            if isinstance(reply, response.StatusResponse) and reply.ok:
+                return response.MessageEvent(frame.kind, frame.record)
+            return None
+
         if not isinstance(reply, response.MessageResponse) or not reply.ok:
             return None
         if reply.message is None:
@@ -289,11 +324,30 @@ class ServerSocketEndpoint:
             if isinstance(msg, request.DiscoverServerRequest):
                 reply = response.DiscoverServerResponse(
                     True, self._advertised_host(peer), self.address[1])
+                self._send_discovery_reply(reply, peer)
+            elif isinstance(msg, request.JoinServerNetworkRequest):
+                if self._handle_join is None:
+                    self._send_discovery_reply(
+                        response.JoinServerNetworkResponse(False, []), peer)
+                    continue
                 try:
-                    self._udp.sendto(serialize(reply), peer)
-                except OSError as exc:
+                    reply = self._handle_join(msg)
+                except (ValueError, KeyError, TypeError) as exc:
                     self.logger.warning(
-                        "discovery reply to %s failed: %s", peer, exc)
+                        "join request from %s failed: %s", peer, exc)
+                    reply = response.JoinServerNetworkResponse(False, [])
+                if reply is not None:
+                    self._send_discovery_reply(reply, peer)
+
+    def _send_discovery_reply(self, reply: response.Response, peer):
+        try:
+            self._udp.sendto(serialize(reply), peer)
+        except OSError as exc:
+            self.logger.warning(
+                "discovery reply to %s failed: %s", peer, exc)
+
+    def advertised_host(self, peer=("8.8.8.8", 80)) -> str:
+        return self._advertised_host(peer)
 
     def _advertised_host(self, peer):
         """
@@ -302,9 +356,12 @@ class ServerSocketEndpoint:
         bound = self._udp.getsockname()[0]
         if bound not in ("0.0.0.0", "::", ""):
             return bound
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
-            probe.connect(peer)  # route lookup only, sends nothing
-            return probe.getsockname()[0]
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+                probe.connect(peer)  # route lookup only, sends nothing
+                return probe.getsockname()[0]
+        except OSError:
+            return "127.0.0.1"
 
     def close(self):
         """

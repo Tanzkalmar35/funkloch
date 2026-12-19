@@ -68,13 +68,28 @@ class JoinServerNetworkRequest:
     vnode_id: str
     lat: float
     long: float
+    host: str = ""
+    port: int = 0
 
 
 @dataclass
 class RegisterServerRequest:
-    new_node_id: str
+    vnode_id: str
     lat: float
     long: float
+    host: str = ""
+    port: int = 0
+
+
+@dataclass
+class LeaveServerNetworkRequest:
+    vnode_id: str
+
+
+@dataclass
+class ReplicateMessageRequest:
+    kind: str  # "created", "updated" or "deleted"
+    record: MessageRecord
 
 
 type Request = (
@@ -87,4 +102,20 @@ type Request = (
     | DeleteMessageRequest
     | JoinServerNetworkRequest
     | RegisterServerRequest
+    | LeaveServerNetworkRequest
+    | ReplicateMessageRequest
+)
+
+# Type aliases cannot be used with isinstance(). Use this tuple at runtime.
+REQUEST_TYPES = (
+    CreateMessageRequest,
+    GetMessagesRequest,
+    UpdateMessageRequest,
+    DiscoverServerRequest,
+    RegisterNewUserRequest,
+    DeleteMessageRequest,
+    JoinServerNetworkRequest,
+    RegisterServerRequest,
+    LeaveServerNetworkRequest,
+    ReplicateMessageRequest,
 )

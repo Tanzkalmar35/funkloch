@@ -41,8 +41,7 @@ class MessageEvent:
     message: MessageRecord
 
 
-# --------------- Client-Server traffic
-
+# --------------- Server-Server traffic
 
 @dataclass
 class JoinServerNetworkResponse:
@@ -57,4 +56,12 @@ class RoomsResponse:
     rooms: list[str] = field(default_factory=list)
 
 
-type Response = StatusResponse | DiscoverServerResponse | MessageResponse | MessagesResponse | MessageEvent | RoomsResponse | MessageEvent
+type Response = (
+    StatusResponse
+    | DiscoverServerResponse
+    | MessageResponse
+    | MessagesResponse
+    | MessageEvent
+    | JoinServerNetworkResponse
+    | RoomsResponse
+)
