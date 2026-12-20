@@ -1,4 +1,5 @@
 import contextlib
+from dataclasses import dataclass, field
 import logging
 import socket
 import struct
@@ -30,7 +31,15 @@ _SERVER_REQUEST_TYPES = (
     request.RegisterServerRequest,
     request.LeaveServerNetworkRequest,
     request.ReplicateMessageRequest,
+    request.ForwardedClientRequest,
 )
+
+
+@dataclass
+class _ClientDeliveryState:
+    in_flight: bool = False
+    deferred_events: list[bytes] = field(default_factory=list)
+    send_lock: Lock = field(default_factory=Lock)
 
 
 class ServerSocketEndpoint:
@@ -41,13 +50,16 @@ class ServerSocketEndpoint:
         tcp_port: int = DEFAULT_PORT,
         udp_port: int = DEFAULT_UDP_PORT,
         handle_join=None,
+        auto_broadcast_events: bool = True,
     ):
         self.logger = logging.getLogger(__name__)
         self._running = False
         self._clients: dict[socket.socket, tuple[tuple[str, int], str]] = {}
+        self._client_delivery: dict[socket.socket, _ClientDeliveryState] = {}
         self._clients_lock = Lock()
         self._handle_req = handle_req
         self._handle_join = handle_join
+        self._auto_broadcast_events = auto_broadcast_events
 
         self._udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self._udp.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -85,7 +97,7 @@ class ServerSocketEndpoint:
         port: int = 0,
         retries=5,
         timeout=2.0,
-    ) -> list[dto.RingNode] | None:
+    ) -> tuple[list[dto.RingNode], int] | None:
         host = host or self.advertised_host()
         port = port or self.tcp_port
         msg = request.JoinServerNetworkRequest(vnode_id, lat, long, host, port)
@@ -113,7 +125,7 @@ class ServerSocketEndpoint:
                         self._node = dto.RingNode(
                             vnode_id, lat, long, host, port)
                         server_ring = ring.add_node(r.current_ring, self._node)
-                        return server_ring
+                        return server_ring, r.epoch
                     except socket.timeout:
                         break
                     except (ValueError, KeyError, TypeError):
@@ -192,18 +204,27 @@ class ServerSocketEndpoint:
                 if frame is None or not isinstance(frame, request.REQUEST_TYPES):
                     break
 
-                reply = self._handle_req(conn, frame)
-                if reply is None:
-                    # Fire-and-forget request: no reply frame is sent.
-                    continue
+                self._set_client_in_flight(conn, True)
+                send_ok = True
+                flushed_ok = True
+                try:
+                    reply = self._handle_req(conn, frame)
+                    if reply is not None:
+                        if not self._send_to_client(conn, serialize(reply)):
+                            self.logger.warning("dropping %s:%s: send failed", *addr)
+                            send_ok = False
+                        elif self._auto_broadcast_events:
+                            event = self._event_for(frame, reply)
+                            if event is not None:
+                                self._broadcast(event)
+                finally:
+                    if send_ok:
+                        flushed_ok = self._flush_deferred_events(conn, addr)
+                    else:
+                        self._set_client_in_flight(conn, False)
 
-                if not self.send(conn, serialize(reply)):
-                    self.logger.warning("dropping %s:%s: send failed", *addr)
+                if not send_ok or not flushed_ok:
                     break
-
-                event = self._event_for(frame, reply)
-                if event is not None:
-                    self._broadcast(event)
         except (OSError, EOFError, ValueError) as exc:
             self.logger.debug("connection %s:%s closed: %s", *addr, exc)
         finally:
@@ -228,9 +249,10 @@ class ServerSocketEndpoint:
             reply = self._handle_req(conn, frame)
             if reply is not None:
                 self.send(conn, serialize(reply))
-                event = self._event_for(frame, reply)
-                if event is not None:
-                    self._broadcast(event)
+                if self._auto_broadcast_events:
+                    event = self._event_for(frame, reply)
+                    if event is not None:
+                        self._broadcast(event)
             return False
 
         if not isinstance(frame, request.RegisterNewUserRequest) or not frame.username.strip():
@@ -242,13 +264,48 @@ class ServerSocketEndpoint:
             duplicate = any(name == username for _, name in self._clients.values())
             if not duplicate:
                 self._clients[conn] = (addr, username)
+                self._client_delivery[conn] = _ClientDeliveryState()
 
         if duplicate:
             self.logger.info("rejecting %s:%s: nickname %r already online", *addr, username)
             self.send(conn, serialize(response.StatusResponse(False, f"nickname {username!r} is already online")))
             return False
 
-        return self.send(conn, serialize(response.StatusResponse(True, "accepted")))
+        return self._send_to_client(conn, serialize(response.StatusResponse(True, "accepted")))
+
+    def _set_client_in_flight(self, conn: socket.socket, in_flight: bool):
+        with self._clients_lock:
+            state = self._client_delivery.get(conn)
+            if state is not None:
+                state.in_flight = in_flight
+
+    def _send_to_client(self, conn: socket.socket, data: bytes) -> bool:
+        with self._clients_lock:
+            state = self._client_delivery.get(conn)
+        if state is None:
+            return self.send(conn, data)
+        with state.send_lock:
+            return self.send(conn, data)
+
+    def _flush_deferred_events(self, conn: socket.socket, addr) -> bool:
+        while True:
+            with self._clients_lock:
+                state = self._client_delivery.get(conn)
+                if state is None:
+                    return False
+                if not state.deferred_events:
+                    state.in_flight = False
+                    return True
+                pending = state.deferred_events
+                state.deferred_events = []
+
+            for data in pending:
+                if not self._send_to_client(conn, data):
+                    self.logger.warning(
+                        "dropping client %s:%s: deferred send failed", *addr
+                    )
+                    self._drop_client(conn)
+                    return False
 
     def _set_send_timeout(self, conn, timeout_s: float):
         if sys.platform == "win32":
@@ -259,6 +316,10 @@ class ServerSocketEndpoint:
                 "@ll", timeout_us // 1_000_000, timeout_us % 1_000_000)
         conn.setsockopt(socket.SOL_SOCKET, socket.SO_SNDTIMEO, timeout_value)
 
+    def broadcast_event(self, event: response.MessageEvent):
+        """Public entry point for broadcasting a message event to local clients."""
+        self._broadcast(event)
+
     def _broadcast(self, event: response.MessageEvent):
         """
         Broadcast an event to all connected chat clients
@@ -268,14 +329,32 @@ class ServerSocketEndpoint:
         """
         data = serialize(event)
 
+        to_send: list[tuple[socket.socket, tuple[str, int], _ClientDeliveryState | None]] = []
         with self._clients_lock:
-            clients = list(self._clients.items())
+            for conn, (addr, _username) in self._clients.items():
+                state = self._client_delivery.get(conn)
+                if state is not None and state.in_flight:
+                    state.deferred_events.append(data)
+                else:
+                    to_send.append((conn, addr, state))
 
-        for conn, (addr, _username) in clients:
-            if not self.send(conn, data):
+        for conn, addr, state in to_send:
+            ok = self._send_with_state(conn, state, data)
+            if not ok:
                 self.logger.warning(
                     "dropping client %s:%s: send failed", *addr)
                 self._drop_client(conn)
+
+    def _send_with_state(
+        self,
+        conn: socket.socket,
+        state: _ClientDeliveryState | None,
+        data: bytes,
+    ) -> bool:
+        if state is None:
+            return self.send(conn, data)
+        with state.send_lock:
+            return self.send(conn, data)
 
     def _drop_client(self, conn: socket.socket):
         """
@@ -286,6 +365,7 @@ class ServerSocketEndpoint:
         """
         with self._clients_lock:
             self._clients.pop(conn, None)
+            self._client_delivery.pop(conn, None)
 
         with contextlib.suppress(OSError):
             conn.shutdown(socket.SHUT_RDWR)

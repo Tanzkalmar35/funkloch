@@ -7,6 +7,8 @@ import pytest
 
 from client.main import Client
 from database.message_store import InMemoryMessageStore
+from multicast.messages import MulticastData
+from multicast.transport import InMemoryBus
 from protocol import dto, framing, request, response
 from server import ring
 from server.endpoint import ServerSocketEndpoint
@@ -40,27 +42,37 @@ class RunningServer:
 
 
 @pytest.fixture
-def server_factory():
+def rom_bus():
+    return InMemoryBus()
+
+
+@pytest.fixture
+def server_factory(rom_bus):
     running = []
 
     def start(lat=0.0, long=0.0):
-        vnode_id = str(uuid.uuid4())
+        vnode_id = ring.normalize_id(str(uuid.uuid4()))
         vnode = dto.RingNode(vnode_id, lat, long)
         store = InMemoryMessageStore()
-        manager = ServerManager(0, vnode, store)
+        manager = ServerManager(
+            0,
+            vnode,
+            store,
+            rom_transport=rom_bus.create_transport(vnode_id),
+            heartbeat_interval=0.05,
+        )
         endpoint = ServerSocketEndpoint(
             manager.handle_incoming_request,
             "127.0.0.1",
             0,
             0,
             handle_join=manager.handle_join_request,
+            auto_broadcast_events=False,
         )
 
-        vnode.vnode_id = ring.normalize_id(vnode_id)
         vnode.host = "127.0.0.1"
         vnode.port = endpoint.tcp_port
-        manager._endpoint = endpoint
-        manager._ring = ring.add_node([], vnode)
+        manager.attach_endpoint(endpoint)
         endpoint.start()
 
         server = RunningServer(manager, endpoint, store, vnode)
@@ -70,7 +82,7 @@ def server_factory():
     yield start
 
     for server in reversed(running):
-        server.endpoint.close()
+        server.manager.close()
 
 
 def wait_until(predicate, timeout=2.0):
@@ -119,7 +131,8 @@ def join_servers(host, joining):
     reply = udp_request(host, join)
     assert isinstance(reply, response.JoinServerNetworkResponse)
     assert reply.accepted
-    joining.manager._ring = ring.add_node(reply.current_ring, joining.vnode)
+    ring_nodes = ring.add_node(reply.current_ring, joining.vnode)
+    joining.manager.apply_ring(ring_nodes, reply.epoch)
     return reply
 
 
@@ -288,3 +301,111 @@ def test_clients_on_both_servers_receive_events(server_factory):
         assert event_b.kind == "created"
         assert event_a.message.msg == "hello"
         assert event_b.message.message_id == event_a.message.message_id
+
+
+def test_four_server_ring_forwards_writes_and_replicates_only_to_neighbours(server_factory):
+    servers = [server_factory() for _ in range(4)]
+    for srv in servers[1:]:
+        join_servers(servers[0], srv)
+
+    # All four servers must agree on the ring and bumped epoch.
+    assert len({s.manager.epoch for s in servers}) == 1
+    assert servers[0].manager.epoch == 4
+
+    by_id = {s.vnode.vnode_id: s for s in servers}
+    owner_node = ring.owner_for_key(servers[0].manager._ring, "general")
+    assert owner_node is not None
+    pred_node, succ_node = ring.neighbours(servers[0].manager._ring, owner_node.vnode_id)
+    replica_ids = {owner_node.vnode_id, pred_node.vnode_id, succ_node.vnode_id}
+    non_replica_ids = set(by_id) - replica_ids
+    assert len(replica_ids) == 3
+    assert len(non_replica_ids) == 1
+
+    non_replica = by_id[next(iter(non_replica_ids))]
+
+    # Client sends CRUD via the 4th (non-owner, non-replica) server.
+    created = tcp_request(
+        non_replica,
+        request.CreateMessageRequest("r1", "general", "alice", "hello-ring"),
+    )
+    assert isinstance(created, response.MessageResponse)
+    assert created.ok and created.message is not None
+
+    # Owner and its left/right replicas received the message via ROM.
+    for nid in replica_ids:
+        assert [m.msg for m in by_id[nid].store.get_messages("general")] == ["hello-ring"]
+    # The 4th server is neither owner nor replica, so its local DB does not replicate this chat.
+    assert non_replica.store.get_messages("general") == []
+
+    # Reads via the 4th server are forwarded to the owner.
+    fetched = tcp_request(
+        non_replica,
+        request.GetMessagesRequest("r2", "general", 0),
+    )
+    assert isinstance(fetched, response.MessagesResponse)
+    assert fetched.ok
+    assert [m.msg for m in fetched.messages] == ["hello-ring"]
+
+    # Updates and deletes via the 4th server are forwarded to the owner and replicated to neighbours.
+    updated = tcp_request(
+        non_replica,
+        request.UpdateMessageRequest("r3", created.message.message_id, "alice", "edited-ring"),
+    )
+    assert isinstance(updated, response.MessageResponse)
+    assert updated.ok
+    for nid in replica_ids:
+        assert [m.msg for m in by_id[nid].store.get_messages("general")] == ["edited-ring"]
+
+    deleted = tcp_request(
+        non_replica,
+        request.DeleteMessageRequest("r4", created.message.message_id, "alice"),
+    )
+    assert isinstance(deleted, response.MessageResponse)
+    assert deleted.ok
+    for nid in replica_ids:
+        assert by_id[nid].store.get_messages("general") == []
+
+
+def test_multi_server_rom_recovers_dropped_multicast_packet(server_factory, rom_bus):
+    servers = [server_factory() for _ in range(3)]
+    for srv in servers[1:]:
+        join_servers(servers[0], srv)
+
+    by_id = {s.vnode.vnode_id: s for s in servers}
+    owner_node = ring.owner_for_key(servers[0].manager._ring, "lossy")
+    assert owner_node is not None
+    replica_id = next(nid for nid in by_id if nid != owner_node.vnode_id)
+
+    dropped = {"done": False}
+
+    def drop_first_seq1(target, pkt):
+        if (
+            not dropped["done"]
+            and target == replica_id
+            and isinstance(pkt, MulticastData)
+            and pkt.group_id == "lossy"
+            and pkt.seq == 1
+        ):
+            dropped["done"] = True
+            return True
+        return False
+
+    rom_bus.drop_rules.append(drop_first_seq1)
+
+    r1 = tcp_request(
+        by_id[owner_node.vnode_id],
+        request.CreateMessageRequest("r1", "lossy", "alice", "first"),
+    )
+    r2 = tcp_request(
+        by_id[owner_node.vnode_id],
+        request.CreateMessageRequest("r2", "lossy", "alice", "second"),
+    )
+    assert isinstance(r1, response.MessageResponse) and r1.ok
+    assert isinstance(r2, response.MessageResponse) and r2.ok
+    assert dropped["done"] is True
+
+    # Replica recovered seq 1 via ROM heartbeat/NACK and applied both messages in order.
+    wait_until(
+        lambda: [m.msg for m in by_id[replica_id].store.get_messages("lossy")]
+        == ["first", "second"]
+    )

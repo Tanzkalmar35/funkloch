@@ -79,17 +79,29 @@ class RegisterServerRequest:
     long: float
     host: str = ""
     port: int = 0
+    epoch: int = 1
 
 
 @dataclass
 class LeaveServerNetworkRequest:
     vnode_id: str
+    epoch: int = 1
 
 
 @dataclass
 class ReplicateMessageRequest:
     kind: str  # "created", "updated" or "deleted"
     record: MessageRecord
+
+
+@dataclass
+class ForwardedClientRequest:
+    inner: (
+        CreateMessageRequest
+        | GetMessagesRequest
+        | UpdateMessageRequest
+        | DeleteMessageRequest
+    )
 
 
 type Request = (
@@ -104,6 +116,7 @@ type Request = (
     | RegisterServerRequest
     | LeaveServerNetworkRequest
     | ReplicateMessageRequest
+    | ForwardedClientRequest
 )
 
 # Type aliases cannot be used with isinstance(). Use this tuple at runtime.
@@ -119,4 +132,5 @@ REQUEST_TYPES = (
     RegisterServerRequest,
     LeaveServerNetworkRequest,
     ReplicateMessageRequest,
+    ForwardedClientRequest,
 )

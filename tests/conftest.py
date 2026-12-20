@@ -4,6 +4,7 @@ import uuid
 import pytest
 from database import database_connection
 from database.message_store import InMemoryMessageStore, SqliteMessageStore
+from multicast.transport import InMemoryBus
 from protocol import dto
 from server import ring
 from server.endpoint import ServerSocketEndpoint
@@ -37,29 +38,36 @@ class TestServer:
         return self.endpoint._clients
 
     def close(self):
-        self.endpoint.close()
+        self.manager.close()
 
 
 @pytest.fixture
 def server_factory(request):
+    bus = InMemoryBus()
+
     def start_server(host="127.0.0.1"):
         store = InMemoryMessageStore()
-        vnode_id = str(uuid.uuid4())
+        vnode_id = ring.normalize_id(str(uuid.uuid4()))
         vnode = dto.RingNode(vnode_id, 0.0, 0.0)
-        manager = ServerManager(0, vnode, store)
+        manager = ServerManager(
+            0,
+            vnode,
+            store,
+            rom_transport=bus.create_transport(vnode_id),
+            heartbeat_interval=0.05,
+        )
         endpoint = ServerSocketEndpoint(
             manager.handle_incoming_request,
             host=host,
             tcp_port=0,
             udp_port=0,
             handle_join=manager.handle_join_request,
+            auto_broadcast_events=False,
         )
 
-        vnode.vnode_id = ring.normalize_id(vnode_id)
         vnode.host = endpoint.advertised_host()
         vnode.port = endpoint.tcp_port
-        manager._endpoint = endpoint
-        manager._ring = ring.add_node([], vnode)
+        manager.attach_endpoint(endpoint)
         endpoint.start()
 
         server = TestServer(manager, endpoint)
