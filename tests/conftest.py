@@ -1,8 +1,13 @@
 import time
+import uuid
 
 import pytest
 from database import database_connection
-from database.message_store import SqliteMessageStore
+from database.message_store import InMemoryMessageStore, SqliteMessageStore
+from protocol import dto
+from server import ring
+from server.endpoint import ServerSocketEndpoint
+from server.manager import ServerManager
 
 
 @pytest.fixture(autouse=True)
@@ -10,17 +15,55 @@ def isolated_database_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(database_connection, "DATA_DIR", tmp_path / "data")
 
 
+class TestServer:
+    """Small test wrapper around the current server manager and endpoint."""
+
+    def __init__(self, manager, endpoint):
+        self.manager = manager
+        self.endpoint = endpoint
+        self.handler = manager
+        self._send_timeout = 0.5
+
+    @property
+    def tcp_port(self):
+        return self.endpoint.tcp_port
+
+    @property
+    def udp_port(self):
+        return self.endpoint.udp_port
+
+    @property
+    def _clients(self):
+        return self.endpoint._clients
+
+    def close(self):
+        self.endpoint.close()
+
+
 @pytest.fixture
 def server_factory(request):
-    from server.main import ServerSocketEndpoint
-    from database.message_store import InMemoryMessageStore
-
     def start_server(host="127.0.0.1"):
-        server = ServerSocketEndpoint(
-            InMemoryMessageStore(), host=host, udp_port=0, tcp_port=0
+        store = InMemoryMessageStore()
+        vnode_id = str(uuid.uuid4())
+        vnode = dto.RingNode(vnode_id, 0.0, 0.0)
+        manager = ServerManager(0, vnode, store)
+        endpoint = ServerSocketEndpoint(
+            manager.handle_incoming_request,
+            host=host,
+            tcp_port=0,
+            udp_port=0,
+            handle_join=manager.handle_join_request,
         )
+
+        vnode.vnode_id = ring.normalize_id(vnode_id)
+        vnode.host = endpoint.advertised_host()
+        vnode.port = endpoint.tcp_port
+        manager._endpoint = endpoint
+        manager._ring = ring.add_node([], vnode)
+        endpoint.start()
+
+        server = TestServer(manager, endpoint)
         request.addfinalizer(server.close)
-        server.start()
         return server
 
     return start_server

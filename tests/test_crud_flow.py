@@ -9,7 +9,6 @@ import pytest
 
 from client.main import Client
 from protocol import framing, request, response
-from server.endpoint.endpoint import ServerSocketEndpoint
 
 
 @pytest.fixture(autouse=True)
@@ -87,7 +86,7 @@ def test_slow_client_does_not_block_other_clients(
 
 
 def test_offline_client_recovers_exact_missed_messages_minimal(
-    server: ServerSocketEndpoint, alice: Client, bob: Client, wait_until: Callable[..., Client], monkeypatch: pytest.MonkeyPatch
+    server, alice: Client, bob: Client, wait_until: Callable[..., Client], monkeypatch: pytest.MonkeyPatch
 ):
     """
     Check one chat on one server.
@@ -236,7 +235,7 @@ def test_concurrent_edits_from_same_revision_conflict(alice: Client, client_fact
 
 
 def test_offline_client_recovers_exact_missed_messages_extensive(
-    server: ServerSocketEndpoint,
+    server,
     alice: Client,
     bob: Client,
     charlie: Client,

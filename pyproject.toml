@@ -6,3 +6,6 @@ dev = [
     { include-group = "default" },
     "pytest",
 ]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]

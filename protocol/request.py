@@ -1,6 +1,8 @@
 from dataclasses import dataclass
 
 
+# --------------- Client-Server traffic
+
 @dataclass
 class MessageRecord:
     message_id: str
@@ -59,6 +61,37 @@ class DeleteMessageRequest:
     origin_id: str
 
 
+# --------------- Server-Server traffic
+
+@dataclass
+class JoinServerNetworkRequest:
+    vnode_id: str
+    lat: float
+    long: float
+    host: str = ""
+    port: int = 0
+
+
+@dataclass
+class RegisterServerRequest:
+    vnode_id: str
+    lat: float
+    long: float
+    host: str = ""
+    port: int = 0
+
+
+@dataclass
+class LeaveServerNetworkRequest:
+    vnode_id: str
+
+
+@dataclass
+class ReplicateMessageRequest:
+    kind: str  # "created", "updated" or "deleted"
+    record: MessageRecord
+
+
 type Request = (
     CreateMessageRequest
     | GetMessagesRequest
@@ -67,4 +100,23 @@ type Request = (
     | DiscoverServerRequest
     | RegisterNewUserRequest
     | DeleteMessageRequest
+    | JoinServerNetworkRequest
+    | RegisterServerRequest
+    | LeaveServerNetworkRequest
+    | ReplicateMessageRequest
+)
+
+# Type aliases cannot be used with isinstance(). Use this tuple at runtime.
+REQUEST_TYPES = (
+    CreateMessageRequest,
+    GetMessagesRequest,
+    GetRoomsRequest,
+    UpdateMessageRequest,
+    DiscoverServerRequest,
+    RegisterNewUserRequest,
+    DeleteMessageRequest,
+    JoinServerNetworkRequest,
+    RegisterServerRequest,
+    LeaveServerNetworkRequest,
+    ReplicateMessageRequest,
 )

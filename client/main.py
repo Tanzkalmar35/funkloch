@@ -77,6 +77,7 @@ class Client:
 
     def _handle_received_frame(self, frame):
         if isinstance(frame, response.MessageEvent):
+            self._db.create_or_replace_message_record(frame.message)
             if self.on_message_event_callback is not None:
                 self.on_message_event_callback(frame)
         elif isinstance(frame, (response.MessageResponse, response.MessagesResponse, response.RoomsResponse)):

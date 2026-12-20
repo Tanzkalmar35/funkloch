@@ -1,6 +1,9 @@
 from dataclasses import dataclass, field
 from protocol.request import MessageRecord
+from protocol import dto
 
+
+# --------------- Client-Server traffic
 
 @dataclass
 class StatusResponse:
@@ -38,6 +41,14 @@ class MessageEvent:
     message: MessageRecord
 
 
+# --------------- Server-Server traffic
+
+@dataclass
+class JoinServerNetworkResponse:
+    accepted: bool
+    current_ring: list[dto.RingNode]
+
+
 @dataclass
 class RoomsResponse:
     request_id: str
@@ -45,4 +56,12 @@ class RoomsResponse:
     rooms: list[str] = field(default_factory=list)
 
 
-type Response = StatusResponse | DiscoverServerResponse | MessageResponse | MessagesResponse | RoomsResponse | MessageEvent
+type Response = (
+    StatusResponse
+    | DiscoverServerResponse
+    | MessageResponse
+    | MessagesResponse
+    | MessageEvent
+    | JoinServerNetworkResponse
+    | RoomsResponse
+)

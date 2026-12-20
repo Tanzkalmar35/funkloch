@@ -34,6 +34,7 @@ coverage.xml
 .env
 
 AGENTS.md
+
 # Local database files
 data/
 
