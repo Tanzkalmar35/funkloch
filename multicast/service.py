@@ -45,12 +45,14 @@ class ReliableOrderedMulticast:
         epoch: int = 1,
         heartbeat_interval: float = 0.5,
         ack_timeout: float = 2.0,
+        group_resolver: Callable[[str], tuple[set[str], str] | None] | None = None,
     ):
         self.node_id = node_id
         self.transport = transport
         self.epoch = epoch
         self.heartbeat_interval = heartbeat_interval
         self.ack_timeout = ack_timeout
+        self._group_resolver = group_resolver
 
         self.logger = logging.getLogger(f"ROM.{node_id}")
         self._lock = Lock()
@@ -58,13 +60,33 @@ class ReliableOrderedMulticast:
         self._groups: dict[str, _GroupState] = {}
         self._on_deliver_cb: Callable[[str, int, Any], None] | None = None
 
-        self._delivery_queue: Queue[tuple[str, int, Any] | None] = Queue()
+        self._delivery_queue: Queue[tuple[str, int, Any, bool] | None] = Queue()
         self._stop_event = Event()
+        self._running = False
         self._delivery_thread: Thread | None = None
         self._heartbeat_thread: Thread | None = None
 
+    @property
+    def is_running(self) -> bool:
+        return self._running
+
     def on_deliver(self, callback: Callable[[str, int, Any], None]):
         self._on_deliver_cb = callback
+
+    def _get_or_resolve_group_locked(self, group_id: str) -> _GroupState | None:
+        state = self._groups.get(group_id)
+        if state is not None or self._group_resolver is None:
+            return state
+        resolved = self._group_resolver(group_id)
+        if resolved is None:
+            return None
+        members, sequencer_id = resolved
+        member_set = set(members)
+        if self.node_id not in member_set:
+            return None
+        state = _GroupState(members=member_set, sequencer_id=sequencer_id)
+        self._groups[group_id] = state
+        return state
 
     def update_membership(
         self,
@@ -72,18 +94,31 @@ class ReliableOrderedMulticast:
         group_id: str,
         members: set[str],
         sequencer_id: str,
+        initial_seq: int | None = None,
     ):
         with self._lock:
             self.epoch = epoch
             state = self._groups.get(group_id)
             if state is None:
+                start_seq = initial_seq if initial_seq is not None else 0
+                acked = {self.node_id: start_seq} if start_seq > 0 else {}
                 self._groups[group_id] = _GroupState(
                     members=set(members),
                     sequencer_id=sequencer_id,
+                    next_seq=start_seq,
+                    delivered_seq=start_seq,
+                    acked_by=acked,
                 )
             else:
                 state.members = set(members)
                 state.sequencer_id = sequencer_id
+                if initial_seq is not None and initial_seq > state.delivered_seq:
+                    state.delivered_seq = initial_seq
+                    state.acked_by[self.node_id] = max(
+                        state.acked_by.get(self.node_id, 0), initial_seq
+                    )
+                    for seq in [s for s in state.holdback if s <= state.delivered_seq]:
+                        del state.holdback[seq]
                 # Ensure a promoted replica continues from the highest delivered sequence.
                 state.next_seq = max(state.next_seq, state.delivered_seq)
                 # Drop acks from nodes that are no longer part of the group.
@@ -93,8 +128,38 @@ class ReliableOrderedMulticast:
                 self._gc_history(state)
             self._ack_cond.notify_all()
 
+    def refresh_membership(self, epoch: int):
+        """Update epoch and re-resolve all tracked groups from group_resolver."""
+        with self._lock:
+            self.epoch = epoch
+            if self._group_resolver is not None:
+                for group_id in list(self._groups):
+                    resolved = self._group_resolver(group_id)
+                    if resolved is None:
+                        del self._groups[group_id]
+                        continue
+                    members, sequencer_id = resolved
+                    member_set = set(members)
+                    if self.node_id not in member_set:
+                        del self._groups[group_id]
+                        continue
+                    state = self._groups[group_id]
+                    state.members = member_set
+                    state.sequencer_id = sequencer_id
+                    state.next_seq = max(state.next_seq, state.delivered_seq)
+                    state.acked_by = {
+                        m: seq
+                        for m, seq in state.acked_by.items()
+                        if m in state.members
+                    }
+                    self._gc_history(state)
+            self._ack_cond.notify_all()
+
     def start(self):
+        if self._running:
+            return
         self._stop_event.clear()
+        self._running = True
         self._delivery_thread = Thread(target=self._delivery_loop, daemon=True)
         self._delivery_thread.start()
 
@@ -105,6 +170,9 @@ class ReliableOrderedMulticast:
             self._heartbeat_thread.start()
 
     def stop(self):
+        if not self._running and self._delivery_thread is None and self._heartbeat_thread is None:
+            return
+        self._running = False
         self._stop_event.set()
         self.transport.stop()
         self._delivery_queue.put(None)
@@ -127,8 +195,12 @@ class ReliableOrderedMulticast:
         timeout: float | None = None,
     ) -> int:
         with self._lock:
-            state = self._groups.get(group_id)
+            state = self._get_or_resolve_group_locked(group_id)
             if state is None:
+                if self._group_resolver is not None and self._group_resolver(group_id) is not None:
+                    raise PermissionError(
+                        f"Node {self.node_id} is not the sequencer for group {group_id}"
+                    )
                 raise ValueError(f"Unknown multicast group: {group_id}")
             if state.sequencer_id != self.node_id:
                 raise PermissionError(
@@ -144,10 +216,12 @@ class ReliableOrderedMulticast:
                 sender_id=self.node_id,
                 payload=payload,
             )
+            has_remote_members = any(m != self.node_id for m in state.members)
             state.history[seq] = packet
-            self._deliver_ready_locked(group_id, state, packet)
+            self._deliver_ready_locked(group_id, state, packet, send_ack=False)
 
-        self.transport.send(packet)
+        if has_remote_members:
+            self.transport.send(packet)
 
         if wait_for_acks:
             self._wait_for_acks(group_id, seq, timeout or self.ack_timeout)
@@ -190,20 +264,24 @@ class ReliableOrderedMulticast:
                 self.logger.debug("Dropping data from stale epoch %s", packet.epoch)
                 return
 
-            state = self._groups.get(packet.group_id)
+            state = self._get_or_resolve_group_locked(packet.group_id)
             if state is None or self.node_id not in state.members:
                 return
 
             if packet.seq <= state.delivered_seq:
-                return
-
-            if packet.seq == state.delivered_seq + 1:
-                self._deliver_ready_locked(packet.group_id, state, packet)
-                ack = MulticastAck(
-                    epoch=self.epoch,
-                    group_id=packet.group_id,
-                    sender_id=self.node_id,
-                    delivered_seq=state.delivered_seq,
+                if (
+                    packet.sender_id != self.node_id
+                    and state.acked_by.get(self.node_id, 0) >= packet.seq
+                ):
+                    ack = MulticastAck(
+                        epoch=self.epoch,
+                        group_id=packet.group_id,
+                        sender_id=self.node_id,
+                        delivered_seq=state.acked_by[self.node_id],
+                    )
+            elif packet.seq == state.delivered_seq + 1:
+                self._deliver_ready_locked(
+                    packet.group_id, state, packet, send_ack=(packet.sender_id != self.node_id)
                 )
             else:
                 # Gap detected: keep message in hold-back queue and ask for missing ones.
@@ -229,23 +307,29 @@ class ReliableOrderedMulticast:
             self.transport.send(nack)
 
     def _deliver_ready_locked(
-        self, group_id: str, state: _GroupState, packet: MulticastData
+        self,
+        group_id: str,
+        state: _GroupState,
+        packet: MulticastData,
+        send_ack: bool = False,
     ):
         state.history[packet.seq] = packet
         state.delivered_seq = packet.seq
-        state.acked_by[self.node_id] = state.delivered_seq
-        self._delivery_queue.put((group_id, packet.seq, packet.payload))
+        self._delivery_queue.put((group_id, packet.seq, packet.payload, send_ack))
 
         # Drain consecutive messages that were waiting in the hold-back queue.
         while (state.delivered_seq + 1) in state.holdback:
             next_packet = state.holdback.pop(state.delivered_seq + 1)
             state.history[next_packet.seq] = next_packet
             state.delivered_seq = next_packet.seq
-            state.acked_by[self.node_id] = state.delivered_seq
-            self._delivery_queue.put((group_id, next_packet.seq, next_packet.payload))
-
-        self._gc_history(state)
-        self._ack_cond.notify_all()
+            self._delivery_queue.put(
+                (
+                    group_id,
+                    next_packet.seq,
+                    next_packet.payload,
+                    next_packet.sender_id != self.node_id,
+                )
+            )
 
     def _on_nack(self, packet: MulticastNack):
         if packet.requester_id == self.node_id:
@@ -294,8 +378,12 @@ class ReliableOrderedMulticast:
             if packet.epoch != self.epoch:
                 return
             for group_id, (remote_sent, remote_delivered) in packet.group_seqs.items():
-                state = self._groups.get(group_id)
-                if state is None or packet.sender_id not in state.members:
+                state = self._get_or_resolve_group_locked(group_id)
+                if (
+                    state is None
+                    or self.node_id not in state.members
+                    or packet.sender_id not in state.members
+                ):
                     continue
 
                 prev = state.acked_by.get(packet.sender_id, 0)
@@ -338,7 +426,10 @@ class ReliableOrderedMulticast:
         while not self._stop_event.wait(self.heartbeat_interval):
             with self._lock:
                 group_seqs = {
-                    gid: (state.next_seq, state.delivered_seq)
+                    gid: (
+                        max(state.next_seq, state.delivered_seq),
+                        state.acked_by.get(self.node_id, 0),
+                    )
                     for gid, state in self._groups.items()
                     if self.node_id in state.members
                 }
@@ -362,9 +453,34 @@ class ReliableOrderedMulticast:
                 continue
             if item is None:
                 break
-            group_id, seq, payload = item
+            group_id, seq, payload, send_ack = item
+            delivered_ok = True
             if self._on_deliver_cb is not None:
                 try:
                     self._on_deliver_cb(group_id, seq, payload)
                 except Exception as exc:
+                    delivered_ok = False
                     self.logger.error("Delivery callback failed: %s", exc)
+
+            if not delivered_ok:
+                continue
+
+            ack: MulticastAck | None = None
+            with self._lock:
+                state = self._groups.get(group_id)
+                if state is not None and self.node_id in state.members:
+                    prev = state.acked_by.get(self.node_id, 0)
+                    if seq > prev:
+                        state.acked_by[self.node_id] = seq
+                        self._gc_history(state)
+                        self._ack_cond.notify_all()
+                    if send_ack:
+                        ack = MulticastAck(
+                            epoch=self.epoch,
+                            group_id=group_id,
+                            sender_id=self.node_id,
+                            delivered_seq=state.acked_by[self.node_id],
+                        )
+
+            if ack is not None and self._running:
+                self.transport.send(ack)

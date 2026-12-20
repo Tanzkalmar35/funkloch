@@ -48,6 +48,11 @@ class InMemoryMessageStore:
             self._messages[record.message_id] = record
         return replace(record)
 
+    def get_message(self, message_id: str) -> MessageRecord | None:
+        with self._lock:
+            record = self._messages.get(message_id)
+            return replace(record) if record is not None else None
+
     def get_messages(self, chat_id: str, after_event_sequence_num: int | None = None) -> list[MessageRecord]:
         with self._lock:
             messages = [
@@ -180,6 +185,14 @@ class SqliteMessageStore:
             self._last_event_sequence_num = max(self._last_event_sequence_num, event_seq)
 
         return MessageRecord(message_id, chat_id, origin_id, msg, now, now, None, event_seq)
+
+    def get_message(self, message_id: str) -> MessageRecord | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM messages WHERE message_id = ?",
+                (message_id,),
+            ).fetchone()
+        return self._row_to_record(row) if row is not None else None
 
     def get_messages(self, chat_id: str, after_event_sequence_num: int | None = None) -> list[MessageRecord]:
         with self._lock:

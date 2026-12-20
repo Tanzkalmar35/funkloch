@@ -1,17 +1,22 @@
 import pytest
 
+from protocol import dto
 from protocol.framing import serialize, deserialize
 from protocol.request import (
     DiscoverServerRequest,
+    ForwardedClientRequest,
+    LeaveServerNetworkRequest,
     MessageRecord,
     CreateMessageRequest,
     GetMessagesRequest,
     GetRoomsRequest,
+    RegisterServerRequest,
     UpdateMessageRequest,
     DeleteMessageRequest,
 )
 from protocol.response import (
     DiscoverServerResponse,
+    JoinServerNetworkResponse,
     MessageResponse,
     MessagesResponse,
     RoomsResponse,
@@ -44,6 +49,10 @@ RECORD = MessageRecord(
         MessageEvent("created", RECORD),
         MessageEvent("updated", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 2)),
         MessageEvent("deleted", MessageRecord("msg1", "chat1", "alice", "Edited", 1, 3, 3)),
+        RegisterServerRequest("node-1", 10.0, 20.0, "127.0.0.1", 5001, epoch=3),
+        LeaveServerNetworkRequest("node-1", epoch=4),
+        JoinServerNetworkResponse(True, [dto.RingNode("node-1", 10.0, 20.0, "127.0.0.1", 5001)], epoch=3),
+        ForwardedClientRequest(CreateMessageRequest("r1", "chat1", "alice", "Hello!")),
     ],
 )
 def test_message_roundtrip(message):
