@@ -47,6 +47,7 @@ class MessageEvent:
 class JoinServerNetworkResponse:
     accepted: bool
     current_ring: list[dto.RingNode]
+    epoch: int = 1
 
 
 @dataclass

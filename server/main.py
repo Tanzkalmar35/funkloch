@@ -1,10 +1,10 @@
 import logging
-
 import uuid
-from server import config, manager
-from database.message_store import SqliteMessageStore
 
+from database.message_store import SqliteMessageStore
+from multicast.transport import UdpMulticastTransport
 from protocol import dto
+from server import config, manager
 
 
 def main():
@@ -15,7 +15,18 @@ def main():
 
     vnode_id = str(uuid.uuid4())
     vnode = dto.RingNode(vnode_id, cfg.lat, cfg.long)
-    server = manager.ServerManager(cfg.port, vnode, SqliteMessageStore())
+    rom_transport = UdpMulticastTransport(
+        group_ip=cfg.multicast_group,
+        port=cfg.multicast_port,
+        interface_ip=cfg.multicast_interface,
+    )
+    server = manager.ServerManager(
+        cfg.port,
+        vnode,
+        SqliteMessageStore(id=cfg.port, is_server=True),
+        rom_transport=rom_transport,
+        sync_replication=cfg.sync_replication,
+    )
     server.start()
 
 
