@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import contextlib
 import logging
 import random
@@ -131,7 +133,7 @@ class InMemoryBus:
         self._transports: dict[str, InMemoryTransport] = {}
         self.drop_rules: list[Callable[[str, MulticastPacket], bool]] = []
 
-    def create_transport(self, node_id: str) -> "InMemoryTransport":
+    def create_transport(self, node_id: str) -> InMemoryTransport:
         transport = InMemoryTransport(self, node_id)
         with self._lock:
             self._transports[node_id] = transport

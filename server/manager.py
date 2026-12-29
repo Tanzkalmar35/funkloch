@@ -204,6 +204,12 @@ class ServerManager:
                 )
 
     def _resolve_rom_group(self, chat_id: str) -> tuple[set[str], str] | None:
+        """
+        Resolve the ROM replication group for `chat_id` from the current ring.
+
+        Returns `(members, sequencer_id)` where `sequencer_id` is the chat owner
+        and `members` contains the owner plus its left and right ring neighbours.
+        """
         with ring.ring_lock:
             if not self._ring:
                 return None
@@ -245,6 +251,7 @@ class ServerManager:
         host: str = "",
         port: int = 0,
     ) -> response.JoinServerNetworkResponse:
+        """Add a joining server to the ring, bump the epoch, and notify existing peers."""
         logger.info(
             "New server attempting to join: id=%s, lat=%s, long=%s",
             vnode_id,
@@ -338,6 +345,7 @@ class ServerManager:
             self._endpoint.send_request(node.host, node.port, frame)
 
     def _on_rom_deliver(self, group_id: str, seq: int, payload: Any):
+        """Persist a delivered ROM replication record and broadcast it to local clients."""
         if not isinstance(payload, request.ReplicateMessageRequest):
             return
         self._db.create_or_replace_message_record(payload.record)
@@ -347,6 +355,13 @@ class ServerManager:
             )
 
     def _replicate_message(self, kind: str, record: request.MessageRecord):
+        """
+        Replicate a chat mutation to the chat's ROM group (owner + 2 neighbours).
+
+        Falls back to direct TCP replication if the serialized payload exceeds the
+        UDP datagram size limit. Logs and returns cleanly if waiting for ACKs times
+        out or the group membership changes while waiting.
+        """
         payload = request.ReplicateMessageRequest(kind, record)
         if self._rom.is_running:
             try:
@@ -363,9 +378,11 @@ class ServerManager:
                     record.chat_id,
                     exc,
                 )
-            except TimeoutError as exc:
+            except (TimeoutError, RuntimeError) as exc:
                 logger.warning(
-                    "ROM replication ACK timeout for %s: %s", record.chat_id, exc
+                    "ROM replication did not finish ACKs for %s: %s",
+                    record.chat_id,
+                    exc,
                 )
                 return
 

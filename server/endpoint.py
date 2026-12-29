@@ -37,6 +37,15 @@ _SERVER_REQUEST_TYPES = (
 
 @dataclass
 class _ClientDeliveryState:
+    """
+    Per-client receive- and reply-state. New connections are registered via
+    RegisterNewUserRequest and receive a fresh state after successful registration.
+
+    - `in_flight`: Client request is currently being processed.
+    - `deferred_events`: Broadcast events queued while that request is in flight.
+    - `send_lock`: Serialization of writes to the socket so replies and broadcasts cannot interleave.
+    """
+
     in_flight: bool = False
     deferred_events: list[bytes] = field(default_factory=list)
     send_lock: Lock = field(default_factory=Lock)
@@ -52,6 +61,13 @@ class ServerSocketEndpoint:
         handle_join=None,
         auto_broadcast_events: bool = True,
     ):
+        """
+        Create a TCP/UDP server socket endpoint.
+
+        :param auto_broadcast_events: When True, automatically broadcast a `MessageEvent`
+            after local CRUD replies. Set to False when `ServerManager` broadcasts events
+            from ROM delivery callbacks instead, avoiding duplicate events on the owner.
+        """
         self.logger = logging.getLogger(__name__)
         self._running = False
         self._clients: dict[socket.socket, tuple[tuple[str, int], str]] = {}
@@ -188,10 +204,15 @@ class ServerSocketEndpoint:
 
     def _serve_client_connection(self, conn: socket.socket, addr):
         """
-        Handle one client connection
+        Serve one client connection from registration through disconnect.
+
+        - Register new client and allocate its `_ClientDeliveryState` if it's not known already.
+        - Handle incoming messages and replies in "in-flight" state.
+        - Order replies and message event-broadcasts to other clients.
+        - Drop the connection when the client disconnects, a frame is invalid, or sending/flushing fails.
 
         :param conn: the connection to handle
-        :param addr: the client connection to use
+        :param addr: the peer address tuple for the connection
         """
         self._set_send_timeout(conn, 0.5)
 

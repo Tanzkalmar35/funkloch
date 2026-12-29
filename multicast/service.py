@@ -96,7 +96,27 @@ class ReliableOrderedMulticast:
         sequencer_id: str,
         initial_seq: int | None = None,
     ):
+        """
+        Set new members and sequencer. (blocking)
+
+        Ignores stale updates whose epoch is older than the current epoch.
+        For a non-existent group (`state is None`): create a new `_GroupState`
+        and set the initial sequence number.
+        For an existing group:
+          - update `members`, `sequencer_id`, and advance to `initial_seq` if higher,
+          - garbage collect the hold-back queue and history based on sequence
+            numbers and acknowledgements.
+        Notifies `_ack_cond`.
+        """
         with self._lock:
+            if epoch < self.epoch:
+                self.logger.debug(
+                    "Ignoring stale membership update for %s (epoch=%s < %s)",
+                    group_id,
+                    epoch,
+                    self.epoch,
+                )
+                return
             self.epoch = epoch
             state = self._groups.get(group_id)
             if state is None:
@@ -131,6 +151,13 @@ class ReliableOrderedMulticast:
     def refresh_membership(self, epoch: int):
         """Update epoch and re-resolve all tracked groups from group_resolver."""
         with self._lock:
+            if epoch < self.epoch:
+                self.logger.debug(
+                    "Ignoring stale membership refresh (epoch=%s < %s)",
+                    epoch,
+                    self.epoch,
+                )
+                return
             self.epoch = epoch
             if self._group_resolver is not None:
                 for group_id in list(self._groups):
@@ -194,15 +221,30 @@ class ReliableOrderedMulticast:
         wait_for_acks: bool = False,
         timeout: float | None = None,
     ) -> int:
+        """
+        Sequence and multicast a payload to all members of `group_id`.
+
+        Only the designated sequencer for `group_id` may call this method;
+        other nodes raise `PermissionError`. If `wait_for_acks` is True,
+        blocks until every group member has delivered and acknowledged `seq`.
+        """
         with self._lock:
-            state = self._get_or_resolve_group_locked(group_id)
+            state = self._groups.get(group_id)
             if state is None:
-                if self._group_resolver is not None and self._group_resolver(group_id) is not None:
+                if self._group_resolver is None:
+                    raise ValueError(f"Unknown multicast group: {group_id}")
+                resolved = self._group_resolver(group_id)
+                if resolved is None:
+                    raise ValueError(f"Unknown multicast group: {group_id}")
+                members, sequencer_id = resolved
+                member_set = set(members)
+                if sequencer_id != self.node_id or self.node_id not in member_set:
                     raise PermissionError(
                         f"Node {self.node_id} is not the sequencer for group {group_id}"
                     )
-                raise ValueError(f"Unknown multicast group: {group_id}")
-            if state.sequencer_id != self.node_id:
+                state = _GroupState(members=member_set, sequencer_id=sequencer_id)
+                self._groups[group_id] = state
+            elif state.sequencer_id != self.node_id:
                 raise PermissionError(
                     f"Node {self.node_id} is not the sequencer for group {group_id}"
                 )
@@ -229,6 +271,12 @@ class ReliableOrderedMulticast:
         return seq
 
     def _wait_for_acks(self, group_id: str, seq: int, timeout: float):
+        """
+        Block until every member of `group_id` has acknowledged `seq`.
+
+        Raises `TimeoutError` if the deadline expires or `RuntimeError` if
+        membership changes remove `group_id` from this node while waiting.
+        """
         deadline = time.monotonic() + timeout
         with self._ack_cond:
             while not self._stop_event.is_set():
@@ -256,6 +304,7 @@ class ReliableOrderedMulticast:
             self._on_heartbeat(packet)
 
     def _on_data(self, packet: MulticastData):
+        """Process an incoming data packet: deliver in order, buffer gaps in hold-back, or re-ACK duplicates."""
         nack: MulticastNack | None = None
         ack: MulticastAck | None = None
 
@@ -313,6 +362,13 @@ class ReliableOrderedMulticast:
         packet: MulticastData,
         send_ack: bool = False,
     ):
+        """
+        Handle newly received multicast packet.
+
+        - Store the packet in state history for peer retransmission.
+        - Advance the delivered seq.
+        - Drain all in-order held-back packets into the delivery queue for app processing.
+        """
         state.history[packet.seq] = packet
         state.delivered_seq = packet.seq
         self._delivery_queue.put((group_id, packet.seq, packet.payload, send_ack))
@@ -332,6 +388,7 @@ class ReliableOrderedMulticast:
             )
 
     def _on_nack(self, packet: MulticastNack):
+        """Retransmit any requested sequence numbers still present in local history."""
         if packet.requester_id == self.node_id:
             return
 
@@ -357,6 +414,7 @@ class ReliableOrderedMulticast:
             self.transport.send(stored)
 
     def _on_ack(self, packet: MulticastAck):
+        """Record a peer's delivery progress and garbage collect history when safe."""
         with self._lock:
             if packet.epoch != self.epoch:
                 return
@@ -370,6 +428,7 @@ class ReliableOrderedMulticast:
                 self._ack_cond.notify_all()
 
     def _on_heartbeat(self, packet: MulticastHeartbeat):
+        """Use periodic peer heartbeats to advance ACK progress and NACK trailing gaps."""
         if packet.sender_id == self.node_id:
             return
 
@@ -414,6 +473,7 @@ class ReliableOrderedMulticast:
             self.transport.send(nack)
 
     def _gc_history(self, state: _GroupState):
+        """Discard buffered history entries already acknowledged by every group member."""
         if not state.members:
             return
         if not all(m in state.acked_by for m in state.members):

@@ -385,3 +385,39 @@ def test_refresh_membership_updates_epoch_and_prunes_removed_groups():
     finally:
         s1.stop()
         s2.stop()
+
+
+def test_stale_epoch_membership_updates_are_ignored():
+    bus = InMemoryBus()
+    node = ReliableOrderedMulticast("s1", bus.create_transport("s1"), epoch=3, heartbeat_interval=0.0)
+    node.update_membership(3, "chat:general", {"s1", "s2"}, sequencer_id="s1")
+
+    node.update_membership(2, "chat:general", {"s1"}, sequencer_id="s2")
+    node.refresh_membership(1)
+
+    assert node.epoch == 3
+    assert node._groups["chat:general"].members == {"s1", "s2"}
+    assert node._groups["chat:general"].sequencer_id == "s1"
+
+
+def test_multicast_resolves_unknown_group_only_once():
+    bus = InMemoryBus()
+    calls = 0
+
+    def resolve(group_id: str):
+        nonlocal calls
+        calls += 1
+        return {"s1", "s2"}, "s1"
+
+    node = ReliableOrderedMulticast(
+        "s3",
+        bus.create_transport("s3"),
+        epoch=1,
+        heartbeat_interval=0.0,
+        group_resolver=resolve,
+    )
+    with pytest.raises(PermissionError):
+        node.multicast("chat:dyn", "nope")
+
+    assert calls == 1
+    assert "chat:dyn" not in node._groups

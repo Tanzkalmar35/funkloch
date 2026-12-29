@@ -409,3 +409,21 @@ def test_multi_server_rom_recovers_dropped_multicast_packet(server_factory, rom_
         lambda: [m.msg for m in by_id[replica_id].store.get_messages("lossy")]
         == ["first", "second"]
     )
+
+
+def test_replicate_message_handles_rom_runtime_error_cleanly(server_factory, monkeypatch):
+    srv = server_factory()
+
+    def raise_group_disappeared(*args, **kwargs):
+        raise RuntimeError("Group disappeared while waiting for ACKs")
+
+    monkeypatch.setattr(srv.manager.rom, "multicast", raise_group_disappeared)
+
+    reply = tcp_request(
+        srv,
+        request.CreateMessageRequest("r1", "chat", "alice", "still-survives"),
+    )
+    assert isinstance(reply, response.MessageResponse)
+    assert reply.ok
+    assert reply.message is not None
+    assert reply.message.msg == "still-survives"
