@@ -1,6 +1,6 @@
 import uuid
-
 import pytest
+import random
 
 from server import ring
 
@@ -35,8 +35,11 @@ def test_ring_positions_are_spread_out():
     buckets = [0] * 16
     count = 2_000
 
+    rng = random.Random(12345)
+
     for _ in range(count):
-        position = ring.ring_position(str(uuid.uuid4()), 0.0, 0.0)
+        key = str(uuid.UUID(int=rng.getrandbits(128), version=4))
+        position = ring.ring_position(key, 0.0, 0.0)
         buckets[position * 16 // (1 << 256)] += 1
 
     average = count / 16
